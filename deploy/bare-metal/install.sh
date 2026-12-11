@@ -319,8 +319,8 @@ check_package_listing() {
         bad "archive's install.sh is not a mode 0755 regular file."
         return 1
     fi
-    if ! grep -q '^\-rwxr-xr-x .*remote-helper/trustforge-certctl$' <<<"$verbose"; then
-        bad "archive's remote-helper/trustforge-certctl is missing or not mode 0755."
+    if ! grep -qE '^\-rwxr-x(---|r-x) .*remote-helper/trustforge-certctl$' <<<"$verbose"; then
+        bad "archive's remote-helper/trustforge-certctl is missing or not mode 0750/0755."
         return 1
     fi
     PKG_TOP=$top
@@ -342,7 +342,7 @@ check_package_tree() {
         deploy/bare-metal/install-target-helper.sh deploy/bare-metal/setup-nginx-tls.sh
         deploy/bare-metal/keycloak/trustforge-dev-realm.json
         remote-helper/trustforge-certctl remote-helper/README.md
-        docs/BAREMETAL.md docs/BARE-METAL-GUIDE.md
+        docs/BAREMETAL.md docs/DEPLOYMENT.md docs/OPERATIONS.md
     )
     local missing=0 name
     for name in "${required[@]}"; do
@@ -1236,7 +1236,7 @@ stage_support_files() {
     fi
 
     if [[ -f $root/remote-helper/trustforge-certctl ]]; then
-        install -m 0755 -o root -g root "$root/remote-helper/trustforge-certctl" "$APP_ROOT/remote-helper/trustforge-certctl"
+        install -m 0750 -o root -g root "$root/remote-helper/trustforge-certctl" "$APP_ROOT/remote-helper/trustforge-certctl"
     fi
     if [[ -f $root/remote-helper/README.md ]]; then
         install -m 0644 -o root -g root "$root/remote-helper/README.md" "$APP_ROOT/remote-helper/README.md"
@@ -1248,7 +1248,7 @@ stage_support_files() {
     else
         doc_src=$root
     fi
-    for f in BAREMETAL.md BARE-METAL-GUIDE.md DEPLOYMENT.md OPERATIONS.md README.md SECURITY.md build.md CHANGELOG.md LICENSE; do
+    for f in BAREMETAL.md DEPLOYMENT.md OPERATIONS.md README.md SECURITY.md build.md CHANGELOG.md LICENSE; do
         if [[ -f $doc_src/$f ]]; then
             install -m 0644 -o root -g root "$doc_src/$f" "$APP_ROOT/docs/$f"
         elif [[ -f $root/docs/$f ]]; then
@@ -1425,7 +1425,7 @@ main() {
     if [[ $WITH_SELF_TLS -eq 1 ]]; then
         log "HTTPS API endpoint: https://${API_DOMAIN} (auto-renewing via TrustForge)."
     fi
-    log "See $APP_ROOT/docs/BARE-METAL-GUIDE.md and BAREMETAL.md for operations and verification."
+    log "See $APP_ROOT/docs/BAREMETAL.md and $APP_ROOT/docs/OPERATIONS.md for operations and verification."
 }
 
 main "$@"

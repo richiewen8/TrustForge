@@ -29,16 +29,18 @@ fail_count=0
 
 pass() {
 	info "$@"
-	((pass_count++))
+	pass_count=$((pass_count + 1))
 }
 
 fail() {
 	error "$@"
-	((fail_count++))
+	fail_count=$((fail_count + 1))
 }
 
+log "Running local deployment verification"
 echo "=========================================="
 echo "TrustForge Bare-Metal Deployment Verification"
+log "Running local deployment verification"
 echo "=========================================="
 echo "Project Root: $PROJECT_ROOT"
 echo "Test Results: $TEST_RESULTS_DIR"
@@ -98,7 +100,8 @@ echo -e "${BLUE}=== File Permissions ===${NC}"
 check_permission() {
 	local file=$1
 	local expected=$2
-	local actual=$(stat -c '%a' "$file" 2>/dev/null || echo "000")
+	local actual
+	actual=$(stat -c '%a' "$file" 2>/dev/null || echo "000")
 	if [[ "$actual" == "$expected" ]] || [[ "$actual" == "77"* ]]; then
 		pass "$file has correct permissions ($actual)"
 		return 0
@@ -269,8 +272,10 @@ echo ""
 
 # ============ GENERATE REPORT ============
 
+log "Running local deployment verification"
 echo "=========================================="
 echo "                 Summary"
+log "Running local deployment verification"
 echo "=========================================="
 echo -e "${GREEN}Passed: $pass_count${NC}"
 if [[ $fail_count -gt 0 ]]; then
@@ -281,6 +286,7 @@ if [[ $total -gt 0 ]]; then
 	pass_rate=$((100 * pass_count / total))
 	echo "Pass Rate: $pass_rate%"
 fi
+log "Running local deployment verification"
 echo "=========================================="
 echo ""
 

@@ -220,6 +220,12 @@ jobs:
           sudo apt-get -qq update && sudo apt-get -qq -y install shellcheck
           scripts=(
             TrustForge/deploy/bare-metal/install.sh
+            TrustForge/deploy/bare-metal/common.sh
+            TrustForge/deploy/bare-metal/setup-step-ca.sh
+            TrustForge/deploy/bare-metal/setup-oidc.sh
+            TrustForge/deploy/bare-metal/setup-acme-dns.sh
+            TrustForge/deploy/bare-metal/install-target-helper.sh
+            TrustForge/deploy/bare-metal/setup-nginx-tls.sh
             TrustForge/deploy/bare-metal/build-and-verify-in-container.sh
             TrustForge/deploy/bare-metal/init-dns.sh
             TrustForge/deploy/bare-metal/init-certctl.sh
@@ -231,6 +237,11 @@ jobs:
           )
           # Verify packaged scripts
           packaged_scripts=(
+            "$TF_UNPACKED/deploy/bare-metal/setup-step-ca.sh"
+            "$TF_UNPACKED/deploy/bare-metal/setup-oidc.sh"
+            "$TF_UNPACKED/deploy/bare-metal/setup-acme-dns.sh"
+            "$TF_UNPACKED/deploy/bare-metal/install-target-helper.sh"
+            "$TF_UNPACKED/deploy/bare-metal/setup-nginx-tls.sh"
             "$TF_UNPACKED/deploy/bare-metal/init-dns.sh"
             "$TF_UNPACKED/deploy/bare-metal/init-certctl.sh"
             "$TF_UNPACKED/deploy/bare-metal/init-nginx.sh"
@@ -240,11 +251,13 @@ jobs:
           # What the operator reads in the repository is what the release makes them run.
           diff -q TrustForge/deploy/bare-metal/install.sh "$TF_UNPACKED/deploy/bare-metal/install.sh" ||
             { echo "::error::the packaged installer differs from the one in this commit"; exit 1; }
-          # Verify remote-helper components are packaged
+          # Verify remote-helper and keycloak components are packaged
           [[ -f "$TF_UNPACKED/remote-helper/trustforge-certctl" ]] ||
             { echo "::error::trustforge-certctl binary missing from package"; exit 1; }
           [[ -f "$TF_UNPACKED/remote-helper/README.md" ]] ||
             { echo "::error::remote-helper README.md missing from package"; exit 1; }
+          [[ -f "$TF_UNPACKED/deploy/bare-metal/keycloak/trustforge-dev-realm.json" ]] ||
+            { echo "::error::keycloak/trustforge-dev-realm.json missing from package"; exit 1; }
           for s in "${scripts[@]}"; do
             [[ -f $s ]] || { echo "::error::expected script is missing: $s"; exit 1; }
             bash -n "$s"

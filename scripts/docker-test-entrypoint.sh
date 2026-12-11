@@ -4,9 +4,7 @@
 
 set -uo pipefail
 
-SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 TRUSTFORGE_DIR=/opt/trustforge
-TEST_RESULTS=/tmp/test-results.json
 FAILED_TESTS=()
 PASSED_TESTS=()
 pass_count=0
@@ -95,21 +93,23 @@ test_file_permissions() {
 	local tests_failed=0
 
 	# Check executable scripts (0755)
-	for script in deploy/bare-metal/{init-,setup-,install}.sh deploy/bare-metal/build-and-verify-in-container.sh; do
-		if [[ -f "$TRUSTFORGE_DIR/$script" ]]; then
-			local perms=$(stat -c '%a' "$TRUSTFORGE_DIR/$script" 2>/dev/null || echo "000")
+	for script in "$TRUSTFORGE_DIR"/deploy/bare-metal/*.sh; do
+		if [[ -f "$script" ]]; then
+			local perms
+			perms=$(stat -c '%a' "$script" 2>/dev/null || echo "000")
 			if [[ "$perms" == "755" ]] || [[ "$perms" == "775" ]]; then
 				tests_passed=$((tests_passed + 1))
 			else
 				tests_failed=$((tests_failed + 1))
-				warn "  $script has permissions $perms (expected 755)"
+				warn "  ${script#"$TRUSTFORGE_DIR"/} has permissions $perms (expected 755)"
 			fi
 		fi
 	done
 
 	# Check binary (0750)
 	if [[ -f "$TRUSTFORGE_DIR/remote-helper/trustforge-certctl" ]]; then
-		local perms=$(stat -c '%a' "$TRUSTFORGE_DIR/remote-helper/trustforge-certctl" 2>/dev/null || echo "000")
+		local perms
+		perms=$(stat -c '%a' "$TRUSTFORGE_DIR/remote-helper/trustforge-certctl" 2>/dev/null || echo "000")
 		if [[ "$perms" == "750" ]]; then
 			tests_passed=$((tests_passed + 1))
 		else
@@ -338,9 +338,9 @@ test_documentation() {
 
 	local required_docs=(
 		"deploy/bare-metal/DEPLOYMENT-SCRIPTS.md"
-		"../BARE-METAL-QUICKSTART.md"
-		"../BARE-METAL-REFACTOR-SUMMARY.md"
-		"../BARE-METAL-REFACTOR-CHECKLIST.md"
+		"BARE-METAL-QUICKSTART.md"
+		"BARE-METAL-REFACTOR-SUMMARY.md"
+		"BARE-METAL-REFACTOR-CHECKLIST.md"
 	)
 
 	local missing=()
@@ -365,12 +365,13 @@ test_remote_helper() {
 	test_start "Remote Helper Availability"
 
 	local helper_pass=0
-	if [[ -f "$TRUSTFORGE_DIR/remote-helper/trustforge-certctl" ]]; then
-		if file "$TRUSTFORGE_DIR/remote-helper/trustforge-certctl" | grep -q "ELF"; then
-			test_pass "Remote Helper Availability" "trustforge-certctl is a valid ELF binary"
+	local helper_path="$TRUSTFORGE_DIR/remote-helper/trustforge-certctl"
+	if [[ -f "$helper_path" ]]; then
+		if head -n1 "$helper_path" | grep -q "python3" && python3 -m py_compile "$helper_path" 2>/dev/null; then
+			test_pass "Remote Helper Availability" "trustforge-certctl is a valid Python 3 executable script"
 			helper_pass=1
 		else
-			test_fail "Remote Helper Availability" "trustforge-certctl is not a valid ELF binary"
+			test_fail "Remote Helper Availability" "trustforge-certctl failed Python 3 syntax/shebang check"
 		fi
 	else
 		test_fail "Remote Helper Availability" "trustforge-certctl binary not found"
@@ -407,8 +408,11 @@ test_application_assembly() {
 generate_report() {
 	local total=$((${#PASSED_TESTS[@]} + ${#FAILED_TESTS[@]}))
 	local passed=${#PASSED_TESTS[@]}
-	local failed=${#FAILED_TESTS[@]}
-	local pass_rate=$((100 * passed / total))
+	local failed_count=${#FAILED_TESTS[@]}
+	local pass_rate=0
+	if [[ $total -gt 0 ]]; then
+		pass_rate=$((100 * passed / total))
+	fi
 
 	echo ""
 	echo "========================================"
@@ -416,14 +420,14 @@ generate_report() {
 	echo "========================================"
 	echo "Total Tests: $total"
 	echo -e "${GREEN}Passed: $passed${NC}"
-	if [[ $failed -gt 0 ]]; then
-		echo -e "${RED}Failed: $failed${NC}"
+	if [[ $failed_count -gt 0 ]]; then
+		echo -e "${RED}Failed: $failed_count${NC}"
 	fi
 	echo "Pass Rate: $pass_rate%"
 	echo "========================================"
 	echo ""
 
-	if [[ $failed -gt 0 ]]; then
+	if [[ $failed_count -gt 0 ]]; then
 		echo -e "${RED}Failed Tests:${NC}"
 		for test in "${FAILED_TESTS[@]}"; do
 			echo "  - $test"

@@ -147,9 +147,22 @@ has_cr() { grep -q "$(printf '\r')" "$1" 2>/dev/null; }
 say "gate started in $(uname -sr) as $(id -un)"
 apt-get update -qq >/dev/null </dev/null
 apt-get install -y -qq git shellcheck systemd >/dev/null </dev/null
+git config --global --add safe.directory '*'
 
 say "shellcheck -S style and bash -n on every repository script"
-for s in deploy/bare-metal/install.sh deploy/release/make-package.sh \
+for s in deploy/bare-metal/install.sh \
+         deploy/bare-metal/common.sh \
+         deploy/bare-metal/setup-step-ca.sh \
+         deploy/bare-metal/setup-oidc.sh \
+         deploy/bare-metal/setup-acme-dns.sh \
+         deploy/bare-metal/install-target-helper.sh \
+         deploy/bare-metal/setup-nginx-tls.sh \
+         deploy/bare-metal/init-dns.sh \
+         deploy/bare-metal/init-certctl.sh \
+         deploy/bare-metal/init-nginx.sh \
+         deploy/bare-metal/init-step-ca.sh \
+         deploy/bare-metal/init-oidc.sh \
+         deploy/release/make-package.sh \
          deploy/bare-metal/build-and-verify-in-container.sh; do
     if bash -n "$s" && shellcheck -S style "$s"; then
         say "clean: $s"
