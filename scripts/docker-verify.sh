@@ -6,6 +6,7 @@ set -euo pipefail
 
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 PROJECT_ROOT=$(cd -- "$SCRIPT_DIR/.." && pwd)
+PARENT_ROOT=$(cd -- "$PROJECT_ROOT/.." && pwd)
 
 # Color codes
 RED='\033[0;31m'
@@ -51,7 +52,16 @@ COMMAND=${1:-full}
 shift 2>/dev/null || true
 BUILD_OPTS=()
 RUN_OPTS=()
-VERBOSE=0
+CREATED_IGNORE=0
+IGNORED_FILE=
+
+cleanup_ignore() {
+	if [[ $CREATED_IGNORE -eq 1 && -n $IGNORED_FILE ]]; then
+		rm -f "$IGNORED_FILE"
+		CREATED_IGNORE=0
+	fi
+}
+trap cleanup_ignore EXIT
 
 while [[ $# -gt 0 ]]; do
 	case $1 in
@@ -64,7 +74,7 @@ while [[ $# -gt 0 ]]; do
 			shift 2
 			;;
 		--verbose|-v)
-			VERBOSE=1
+			BUILD_OPTS+=(--progress=plain)
 			RUN_OPTS+=(-e VERBOSE=1)
 			shift
 			;;
@@ -95,13 +105,20 @@ check_docker() {
 build_image() {
 	log "Building Docker test image..."
 
-	if [[ $VERBOSE -eq 1 ]]; then
-		docker build "${BUILD_OPTS[@]}" -f "$PROJECT_ROOT/Dockerfile.test" \
-			-t trustforge-verify:latest "$PROJECT_ROOT"
-	else
-		docker build "${BUILD_OPTS[@]}" -f "$PROJECT_ROOT/Dockerfile.test" \
-			-t trustforge-verify:latest "$PROJECT_ROOT" >/dev/null 2>&1
+	[[ -d "$PARENT_ROOT/TechnitiumLibrary/TechnitiumLibrary.ByteTree" ]] || \
+		die "TechnitiumLibrary checkout not found at $PARENT_ROOT/TechnitiumLibrary (required sibling directory)"
+
+	IGNORED_FILE="$PARENT_ROOT/.dockerignore"
+	CREATED_IGNORE=0
+	if [[ ! -e "$IGNORED_FILE" ]]; then
+		cp "$PROJECT_ROOT/Dockerfile.test.dockerignore" "$IGNORED_FILE"
+		CREATED_IGNORE=1
 	fi
+
+	docker build "${BUILD_OPTS[@]}" -f "$PROJECT_ROOT/Dockerfile.test" \
+		-t trustforge-verify:latest "$PARENT_ROOT"
+
+	cleanup_ignore
 
 	info "Docker image built successfully"
 }

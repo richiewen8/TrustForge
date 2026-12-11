@@ -4,8 +4,8 @@ services:
   # Bare-metal deployment verification service
   trustforge-verify:
     build:
-      context: .
-      dockerfile: Dockerfile.test
+      context: ..
+      dockerfile: TrustForge/Dockerfile.test
       target: test
     container_name: trustforge-verify
     environment:

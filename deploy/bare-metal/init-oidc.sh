@@ -3,17 +3,8 @@
 #
 # Usage:
 #   init-oidc.sh --oidc-domain <domain> --oidc-port <port> --static-password <password> [--dry-run]
-#
-# This script automates:
-# 1. Download and install Dex
-# 2. Configure Dex for local user authentication
-# 3. Register TrustForge as OIDC client
-# 4. Create systemd service for Dex
-# 5. Update trustforge.env with OIDC authority URL
 
 set -euo pipefail
-
-SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 
 OIDC_DOMAIN=
 OIDC_PORT=5556
@@ -35,12 +26,12 @@ Usage: init-oidc.sh [OPTION]...
 Deploy and configure Dex (lightweight OIDC provider) for TrustForge.
 
 Options:
-  --oidc-domain DOMAIN   OIDC provider domain name (required)
-  --oidc-port PORT       Dex API port (default: 5556)
-  --static-password PWD  Static password for local users (required)
-  --oidc-client-secret SECRET  Client secret for TrustForge (optional, auto-generated if not provided)
-  --dry-run              Print actions without executing them
-  -h, --help             This text
+  --oidc-domain DOMAIN         OIDC provider domain name (required)
+  --oidc-port PORT             Dex HTTP listen port (default: 5556)
+  --static-password PWD        Static password for local users (required)
+  --oidc-client-secret SECRET  Client secret for TrustForge (optional, auto-generated)
+  --dry-run                    Print actions without executing them
+  -h, --help                   This text
 EOF
 }
 
@@ -85,13 +76,11 @@ parse_args() {
 	[[ -n $OIDC_DOMAIN ]] || die "--oidc-domain is required"
 	[[ -n $STATIC_PASSWORD ]] || die "--static-password is required"
 
-	# Generate client secret if not provided
 	if [[ -z $OIDC_CLIENT_SECRET ]]; then
 		OIDC_CLIENT_SECRET=$(openssl rand -hex 32)
 	fi
 }
 
-# Download and install Dex
 install_dex() {
 	log "Installing Dex..."
 
@@ -105,35 +94,43 @@ install_dex() {
 		return 0
 	fi
 
-	# Detect OS and architecture
-	local os=$(uname -s | tr '[:upper:]' '[:lower:]')
-	local arch=$(uname -m)
+	local os arch version url tmp_dir
+	os=$(uname -s | tr '[:upper:]' '[:lower:]')
+	arch=$(uname -m)
 	case $arch in
 		x86_64) arch=amd64 ;;
 		aarch64) arch=arm64 ;;
 	esac
 
-	local version="v2.38.0"
-	local url="https://github.com/dexidp/dex/releases/download/${version}/dex-${version}-${os}-${arch}.tar.gz"
+	version="v2.38.0"
+	url="https://github.com/dexidp/dex/releases/download/${version}/dex-${version}-${os}-${arch}.tar.gz"
 
-	local tmp_dir=$(mktemp -d)
+	tmp_dir=$(mktemp -d)
+	# shellcheck disable=SC2064
 	trap "rm -rf '$tmp_dir'" RETURN
 
-	if ! curl -sSL -o "$tmp_dir/dex.tar.gz" "$url" 2>/dev/null; then
-		warn "Failed to fetch Dex from GitHub, trying apt"
-		sudo apt install -y dex 2>/dev/null || die "Failed to install Dex through any method"
-		return 0
+	if ! curl -fsSL -o "$tmp_dir/dex.tar.gz" "$url" 2>/dev/null; then
+		die "Failed to fetch Dex release from $url"
 	fi
 
-	# Extract and install
 	tar -xzf "$tmp_dir/dex.tar.gz" -C "$tmp_dir" || die "Failed to extract Dex"
-	sudo install -o root -g root -m 0755 "$tmp_dir/dex-${version}-${os}-${arch}/dex" /usr/local/bin/dex || \
+	sudo install -o root -g root -m 0755 "$tmp_dir/dex-${version}-${os}-${arch}/dex" /usr/local/bin/dex ||
 		die "Failed to install Dex binary"
 
 	log "Dex installed successfully"
 }
 
-# Create Dex configuration
+hash_password() {
+	local pwd=$1
+	if command -v htpasswd >/dev/null 2>&1; then
+		htpasswd -bnBC 10 "" "$pwd" | tr -d ':\n'
+	elif python3 -c "import bcrypt" 2>/dev/null; then
+		python3 -c 'import bcrypt,sys; print(bcrypt.hashpw(sys.argv[1].encode(), bcrypt.gensalt()).decode())' "$pwd"
+	else
+		die "Need htpasswd (apache2-utils) or python3-bcrypt to hash Dex staticPasswords"
+	fi
+}
+
 create_dex_config() {
 	log "Creating Dex configuration..."
 
@@ -142,51 +139,44 @@ create_dex_config() {
 		return 0
 	fi
 
-	# Create dex directory
-	sudo install -d -o dex -g dex -m 0750 "$DEX_DIR" 2>/dev/null || \
-		sudo install -d -m 0750 "$DEX_DIR"
+	sudo useradd --system --user-group --home-dir "$DEX_DIR" --shell /usr/sbin/nologin dex 2>/dev/null || true
+	sudo install -d -o dex -g dex -m 0750 "$DEX_DIR"
 
-	# Create configuration file
-	sudo tee "$DEX_CONFIG" > /dev/null <<EOF
+	local pw_hash
+	pw_hash=$(hash_password "$STATIC_PASSWORD")
+
+	sudo tee "$DEX_CONFIG" >/dev/null <<EOF
 issuer: https://$OIDC_DOMAIN:$OIDC_PORT
 storage:
   type: sqlite3
   config:
-	file: $DEX_DIR/dex.db
+    file: $DEX_DIR/dex.db
 web:
-  http: 127.0.0.1:$OIDC_PORT
-  https: 127.0.0.1:5557
+  https: 127.0.0.1:$OIDC_PORT
   tlsCert: /etc/dex/tls.crt
   tlsKey: /etc/dex/tls.key
 oauth2:
   responseTypes: ["code", "token", "id_token"]
   skipApprovalScreen: false
-  passwordConnector: local
-connectors:
-- type: local
-  id: local
-  name: "Local Login"
-  config:
-	username: admin
-	userID: 08a8684b-db88-4243-9f9d-d60b5a6470a4
+enablePasswordDB: true
 staticClients:
-- id: $OIDC_CLIENT_ID
-  redirectURIs:
-  - 'https://$OIDC_DOMAIN/api/auth/callback'
-  name: 'TrustForge'
-  secret: $OIDC_CLIENT_SECRET
+  - id: $OIDC_CLIENT_ID
+    redirectURIs:
+      - 'https://$OIDC_DOMAIN/signin-oidc'
+    name: 'TrustForge'
+    secret: $OIDC_CLIENT_SECRET
 staticPasswords:
-- email: admin@$OIDC_DOMAIN
-  hash: $STATIC_PASSWORD
-  username: admin
-  userID: 08a8684b-db88-4243-9f9d-d60b5a6470a4
+  - email: admin@$OIDC_DOMAIN
+    hash: '$pw_hash'
+    username: admin
+    userID: 08a8684b-db88-4243-9f9d-d60b5a6470a4
 EOF
 
+	sudo chown root:dex "$DEX_CONFIG"
 	sudo chmod 0640 "$DEX_CONFIG"
 	log "Dex configuration created"
 }
 
-# Generate self-signed certificate for Dex
 generate_dex_certificate() {
 	log "Generating self-signed certificate for Dex..."
 
@@ -196,25 +186,24 @@ generate_dex_certificate() {
 	fi
 
 	local cert_dir="/etc/dex"
-
 	if [[ -f "$cert_dir/tls.crt" ]]; then
 		log "Certificate already exists"
 		return 0
 	fi
 
-	sudo install -d -m 0750 "$cert_dir" || die "Failed to create cert directory"
+	sudo install -d -o root -g dex -m 0750 "$cert_dir" || die "Failed to create cert directory"
 
 	sudo openssl req -x509 -newkey rsa:4096 -keyout "$cert_dir/tls.key" -out "$cert_dir/tls.crt" \
-		-days 365 -nodes -subj "/CN=$OIDC_DOMAIN" || \
+		-days 365 -nodes -subj "/CN=$OIDC_DOMAIN" -addext "subjectAltName=DNS:$OIDC_DOMAIN" ||
 		die "Failed to generate certificate"
 
+	sudo chown root:dex "$cert_dir/tls.key"
 	sudo chmod 0640 "$cert_dir/tls.key"
 	sudo chmod 0644 "$cert_dir/tls.crt"
 
 	log "Certificate generated"
 }
 
-# Create systemd service for Dex
 create_systemd_service() {
 	log "Creating systemd service for Dex..."
 
@@ -224,15 +213,12 @@ create_systemd_service() {
 	fi
 
 	local service_file="/etc/systemd/system/dex.service"
-
 	if [[ -f $service_file ]]; then
 		log "Service file already exists"
 		return 0
 	fi
 
-	sudo useradd -r -s /bin/false dex 2>/dev/null || true
-
-	sudo tee "$service_file" > /dev/null <<EOF
+	sudo tee "$service_file" >/dev/null <<EOF
 [Unit]
 Description=Dex - OpenID Connect Provider
 After=network-online.target
@@ -249,6 +235,7 @@ ProtectHome=yes
 NoNewPrivileges=yes
 PrivateTmp=yes
 PrivateDevices=yes
+ReadWritePaths=$DEX_DIR
 WorkingDirectory=$DEX_DIR
 ExecStart=/usr/local/bin/dex serve $DEX_CONFIG
 Restart=always
@@ -262,7 +249,6 @@ EOF
 	log "Service created and registered"
 }
 
-# Start Dex service
 start_service() {
 	log "Starting Dex service..."
 
@@ -271,9 +257,7 @@ start_service() {
 		return 0
 	fi
 
-	sudo systemctl enable dex || warn "Failed to enable Dex service"
-	sudo systemctl start dex || warn "Failed to start Dex service"
-
+	sudo systemctl enable --now dex || warn "Failed to start Dex service"
 	sleep 2
 
 	if sudo systemctl is-active --quiet dex; then
@@ -292,8 +276,8 @@ main() {
 	log "Client ID: $OIDC_CLIENT_ID"
 
 	install_dex
-	create_dex_config
 	generate_dex_certificate
+	create_dex_config
 	create_systemd_service
 	start_service
 

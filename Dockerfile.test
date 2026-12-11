@@ -1,12 +1,19 @@
 # Multi-stage Dockerfile for TrustForge bare-metal deployment verification
+# Build context is the parent directory containing TrustForge and TechnitiumLibrary.
 # Build stage: compile application
 # Test stage: verify deployment scripts in isolated Ubuntu 24.04 environment
 
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
-COPY . .
-RUN dotnet restore TrustForge.sln
-RUN dotnet publish TrustForge.Api/TrustForge.Api.csproj \
+
+COPY TechnitiumLibrary/ ./TechnitiumLibrary/
+COPY TrustForge/ ./TrustForge/
+
+RUN dotnet build TechnitiumLibrary/TechnitiumLibrary.ByteTree/TechnitiumLibrary.ByteTree.csproj -c Release \
+	&& dotnet build TechnitiumLibrary/TechnitiumLibrary.Net/TechnitiumLibrary.Net.csproj -c Release \
+	&& dotnet build TechnitiumLibrary/TechnitiumLibrary.Security.OTP/TechnitiumLibrary.Security.OTP.csproj -c Release
+
+RUN dotnet publish TrustForge/TrustForge.Api/TrustForge.Api.csproj \
 	-c Release \
 	-o /app/publish \
 	--no-self-contained
@@ -22,6 +29,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 	wget \
 	git \
 	jq \
+	file \
+	python3 \
 	shellcheck \
 	postgresql-client \
 	openssh-client \
@@ -35,33 +44,46 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN mkdir -p /opt/trustforge/app/current \
 	&& mkdir -p /opt/trustforge/deploy/bare-metal \
 	&& mkdir -p /opt/trustforge/remote-helper \
+	&& mkdir -p /opt/trustforge/docs \
 	&& mkdir -p /opt/trustforge/scripts
 
 # Copy application files
 COPY --from=build /app/publish /opt/trustforge/app/current
 
 # Copy deployment scripts
-COPY deploy/bare-metal /opt/trustforge/deploy/bare-metal
+COPY TrustForge/deploy/bare-metal /opt/trustforge/deploy/bare-metal
 
 # Copy remote-helper files
-COPY remote-helper /opt/trustforge/remote-helper
+COPY TrustForge/remote-helper /opt/trustforge/remote-helper
 
 # Copy documentation
-COPY docs /opt/trustforge/docs
+COPY TrustForge/docs /opt/trustforge/docs
+COPY TrustForge/BARE-METAL-QUICKSTART.md \
+	TrustForge/BARE-METAL-REFACTOR-SUMMARY.md \
+	TrustForge/BARE-METAL-REFACTOR-CHECKLIST.md \
+	TrustForge/BAREMETAL.md \
+	TrustForge/DEPLOYMENT.md \
+	TrustForge/OPERATIONS.md \
+	/opt/trustforge/
 
 # Copy CI workflow for reference
-COPY .github/workflows/linux-release.yml /opt/trustforge/.github-workflows-linux-release.yml
+COPY TrustForge/.github/workflows/linux-release.yml /opt/trustforge/.github-workflows-linux-release.yml
 
-# Create trustforge user
+# Create trustforge user and normalize POSIX permissions
 RUN useradd -r -s /bin/bash -d /opt/trustforge trustforge || true && \
+	chmod 0755 /opt/trustforge/deploy/bare-metal/*.sh && \
+	chmod 0644 /opt/trustforge/deploy/bare-metal/trustforge.service \
+	           /opt/trustforge/deploy/bare-metal/trustforge.env.example && \
+	chmod 0750 /opt/trustforge/remote-helper/trustforge-certctl && \
+	chmod 0644 /opt/trustforge/remote-helper/README.md && \
 	chown -R trustforge:trustforge /opt/trustforge
 
 # Set working directory
 WORKDIR /opt/trustforge
 
 # Copy and setup entrypoint
-COPY scripts/docker-test-entrypoint.sh /usr/local/bin/test-entrypoint.sh
-RUN chmod +x /usr/local/bin/test-entrypoint.sh
+COPY TrustForge/scripts/docker-test-entrypoint.sh /usr/local/bin/test-entrypoint.sh
+RUN sed -i 's/\r$//' /usr/local/bin/test-entrypoint.sh && chmod +x /usr/local/bin/test-entrypoint.sh
 
 # Verify bash is available
 RUN bash --version | head -n 1

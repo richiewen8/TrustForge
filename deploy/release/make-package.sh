@@ -277,13 +277,21 @@ which it resolves relative to the package root."
         [[ -f $REPO_ROOT/deploy/bare-metal/$f ]] ||
             die "missing deploy/bare-metal/$f: required for complete deployment setup."
         cp -p "$REPO_ROOT/deploy/bare-metal/$f" "$stage/$top/deploy/bare-metal/$f"
-        # init-*, setup-*, and build-and-verify scripts must be executable
-        if [[ $f == init-* ]] || [[ $f == setup-* ]] || [[ $f == build-and-verify* ]]; then
+        # init-*, setup-*, install-target-helper.sh, and build-and-verify scripts must be executable
+        if [[ $f == init-* ]] || [[ $f == setup-* ]] || [[ $f == install-target-helper.sh ]] || [[ $f == build-and-verify* ]]; then
             chmod 0755 "$stage/$top/deploy/bare-metal/$f"
         else
             chmod 0644 "$stage/$top/deploy/bare-metal/$f"
         fi
     done
+
+    # Include local Keycloak realm template used by install.sh --with-local-oidc / setup-oidc.sh
+    install -d -m 0755 "$stage/$top/deploy/bare-metal/keycloak"
+    [[ -f $REPO_ROOT/TrustForge.Api/keycloak/trustforge-dev-realm.json ]] ||
+        die "missing TrustForge.Api/keycloak/trustforge-dev-realm.json: required for --with-local-oidc."
+    cp -p "$REPO_ROOT/TrustForge.Api/keycloak/trustforge-dev-realm.json" \
+        "$stage/$top/deploy/bare-metal/keycloak/trustforge-dev-realm.json"
+    chmod 0644 "$stage/$top/deploy/bare-metal/keycloak/trustforge-dev-realm.json"
 
     # Include remote-helper components: trustforge-certctl binary and README
     for f in trustforge-certctl README.md; do
