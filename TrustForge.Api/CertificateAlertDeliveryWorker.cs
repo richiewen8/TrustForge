@@ -40,7 +40,9 @@ public sealed class CertificateAlertDeliveryWorker(
                     }
                     catch (Exception exception)
                     {
-                        TimeSpan? retryDelay = alert.AttemptCount >= _options.MaxAttempts ? null : GetRetryDelay(alert.AttemptCount);
+                        TimeSpan? retryDelay = alert.AttemptCount >= _options.MaxAttempts
+                            ? null
+                            : RetryDelay.ForAttempt(alert.AttemptCount);
                         logger.LogWarning(exception, "Certificate alert {AlertId} delivery attempt {Attempt} failed.", alert.Id, alert.AttemptCount);
                         await store.MarkAttemptFailedAsync(alert.Id, alert.AttemptCount, exception.Message, retryDelay, stoppingToken);
                     }
@@ -56,11 +58,5 @@ public sealed class CertificateAlertDeliveryWorker(
                 await Task.Delay(_options.PollInterval, stoppingToken);
             }
         }
-    }
-
-    private static TimeSpan GetRetryDelay(int attemptCount)
-    {
-        int exponent = Math.Clamp(attemptCount, 1, 8);
-        return TimeSpan.FromSeconds(Math.Min(300, Math.Pow(2, exponent)));
     }
 }

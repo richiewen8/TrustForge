@@ -127,7 +127,7 @@ public sealed class CertificateRevocationService(
                 revocation.Id,
                 revocation.AttemptCount,
                 exception.Message,
-                giveUp ? null : GetRetryDelay(revocation.AttemptCount),
+                giveUp ? null : RetryDelay.ForAttempt(revocation.AttemptCount),
                 giveUp ? CertificateAlert.ForRevocationFailed(revocation.ServiceId, revocation.JobId, revocation.Serial, exception.Message, DateTimeOffset.UtcNow) : null,
                 cancellationToken);
             return false;
@@ -153,11 +153,5 @@ public sealed class CertificateRevocationService(
         // A DER INTEGER pads a high-bit serial with a leading 00 byte; the CA's CRL and openssl print it
         // without that pad, so strip it to keep revocation records correlatable with CRL entries.
         return hex.StartsWith("00", StringComparison.Ordinal) && hex.Length > 2 ? hex[2..] : hex;
-    }
-
-    private static TimeSpan GetRetryDelay(int attemptCount)
-    {
-        int exponent = Math.Clamp(attemptCount, 1, 8);
-        return TimeSpan.FromSeconds(Math.Min(300, Math.Pow(2, exponent)));
     }
 }
