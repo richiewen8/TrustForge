@@ -61,7 +61,7 @@ public sealed class CertificateJobWorker(
             await processor.ProcessAsync(leased, coordinator, processing.Token);
             CertificateJob? persisted = await store.FindByIdAsync(leased.Job.Id, stoppingToken);
             TimeSpan retryDelay = persisted is { Version: var version } && version == leased.Job.Version
-                ? GetRetryDelay(leased.Lease.AttemptCount)
+                ? RetryDelay.ForAttempt(leased.Lease.AttemptCount)
                 : TimeSpan.Zero;
             await store.ReleaseLeaseAsync(leased.Job.Id, leased.Lease.Token, retryDelay, stoppingToken);
         }
@@ -75,7 +75,7 @@ public sealed class CertificateJobWorker(
         }
         catch (Exception exception)
         {
-            TimeSpan retryDelay = GetRetryDelay(leased.Lease.AttemptCount);
+            TimeSpan retryDelay = RetryDelay.ForAttempt(leased.Lease.AttemptCount);
             logger.LogError(exception, "Certificate job {JobId} failed during processing; it will be retried after {RetryDelay}.", leased.Job.Id, retryDelay);
             await TryReleaseAsync(store, leased, retryDelay);
         }
@@ -116,11 +116,5 @@ public sealed class CertificateJobWorker(
         {
             logger.LogWarning(exception, "Could not release certificate job lease {JobId}; it will expire automatically.", leased.Job.Id);
         }
-    }
-
-    private static TimeSpan GetRetryDelay(int attemptCount)
-    {
-        int exponent = Math.Clamp(attemptCount, 1, 8);
-        return TimeSpan.FromSeconds(Math.Min(300, Math.Pow(2, exponent)));
     }
 }
