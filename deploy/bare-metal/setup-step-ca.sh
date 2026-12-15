@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installs and configures Smallstep step-ca (with ACME + CRL + nosql orderIDs fix) on Ubuntu 24.04,
+# Installs and configures Smallstep step-ca (with ACME + CRL + nosql orderIDs fix) on Ubuntu 26.04 LTS,
 # or registers an existing external step-ca root certificate for TrustForge.
 set -euo pipefail
 
@@ -28,7 +28,7 @@ usage() {
     cat <<'EOF'
 Usage: setup-step-ca.sh [OPTION]...
 
-Sets up Smallstep step-ca as a hardened systemd service for TrustForge on Ubuntu 24.04,
+Sets up Smallstep step-ca as a hardened systemd service for TrustForge on Ubuntu 26.04 LTS,
 or imports an existing external step-ca root certificate.
 
 Local CA options:
@@ -320,7 +320,7 @@ EOF
 
 main() {
     tf_require_root
-    tf_require_ubuntu_2404
+    tf_require_ubuntu_2604
     if [[ $EXTERNAL -eq 1 ]]; then
         setup_external_ca
     else

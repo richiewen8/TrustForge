@@ -116,7 +116,7 @@ dllcount=$(find "$DIST/publish" -maxdepth 1 -name 'TrustForge.dll' -print)
 [[ -n $dllcount ]] || { printf 'no TrustForge.dll in %s\n' "$DIST/publish" >&2; exit 1; }
 printf 'publish tree: %s files\n' "$(find "$DIST/publish" -type f | wc -l)"
 
-step "package, validate, lint and refuse inside ubuntu:24.04"
+step "package, validate, lint and refuse inside ubuntu:26.04"
 # One container for all of it: the checks share apt-installed git, shellcheck and systemd, and they
 # have to run on the same distribution the installer supports rather than on whatever the laptop has.
 #
@@ -280,7 +280,7 @@ CONTAINER
 docker run --rm -e TF_UIDGID="$uidgid" -e TF_VERSION="$version" -e TF_REPO="$(basename -- "$REPO_ROOT")" \
     "${library_mount[@]}" -e TF_LIBRARY="$library_in" -e BASE_IMAGE_DIGEST="$base_digest" \
     -v "$PARENT":/work \
-    --entrypoint bash ubuntu:24.04 "/work/$(basename -- "$REPO_ROOT")/deploy/bare-metal/dist/gate/gate.sh"
+    --entrypoint bash ubuntu:26.04 "/work/$(basename -- "$REPO_ROOT")/deploy/bare-metal/dist/gate/gate.sh"
 
 # A green container run is not evidence that anything was checked; the assets are the evidence.
 step "the assets the container wrote"
@@ -300,7 +300,7 @@ rm -rf "$gate_dir"
 
 step "the installer must refuse a container it is asked to install onto"
 docker run --rm -e TF_REPO="$(basename -- "$REPO_ROOT")" -v "$PARENT":/w:ro --entrypoint bash \
-    ubuntu:24.04 -c '
+    ubuntu:26.04 -c '
     out=$(bash "/w/$TF_REPO/deploy/bare-metal/install.sh" --check-only 2>&1); rc=$?
     printf "  as root:  rc=%s  %s\n" "$rc" "$(printf "%s\n" "$out" | tail -1)"
     [ $rc -ne 0 ] || { echo "  FAILED  the installer ran inside a container"; exit 1; }
@@ -309,7 +309,7 @@ docker run --rm -e TF_REPO="$(basename -- "$REPO_ROOT")" -v "$PARENT":/w:ro --en
 
 step "the installer must refuse a caller that is not root"
 docker run --rm -u 1000:1000 -e TF_REPO="$(basename -- "$REPO_ROOT")" -v "$PARENT":/w:ro \
-    --entrypoint bash ubuntu:24.04 -c '
+    --entrypoint bash ubuntu:26.04 -c '
     out=$(bash "/w/$TF_REPO/deploy/bare-metal/install.sh" --check-only 2>&1); rc=$?
     printf "  as uid 1000:  rc=%s  %s\n" "$rc" "$(printf "%s\n" "$out" | tail -1)"
     [ $rc -ne 0 ] || { echo "  FAILED  the installer ran as an unprivileged user"; exit 1; }

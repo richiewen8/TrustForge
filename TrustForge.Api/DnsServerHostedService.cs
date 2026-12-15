@@ -16,8 +16,9 @@ internal sealed class DnsServerHostedService(IConfiguration configuration, ILogg
 
         string configDirectory = configuration["DnsServer:ConfigDirectory"]
             ?? Path.Combine(AppContext.BaseDirectory, "dns-config");
-        Uri updateCheckUri = new("https://go.technitium.com/?id=42");
-        _dnsServer = new DnsWebService(isPortableApp: false, configDirectory, updateCheckUri);
+        // This deployment is designed to operate on an isolated intranet. Passing no update URL
+        // keeps the embedded DNS console from making version-check requests to the public internet.
+        _dnsServer = new DnsWebService(isPortableApp: false, configDirectory, updateCheckUri: null);
 
         try
         {

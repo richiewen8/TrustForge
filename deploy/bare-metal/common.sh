@@ -11,15 +11,15 @@ tf_require_root() {
     [[ $EUID -eq 0 ]] || tf_die "run as root (or sudo)."
 }
 
-tf_require_ubuntu_2404() {
+tf_require_ubuntu_2604() {
     local id="" version=""
     [[ -r /etc/os-release ]] || tf_die "/etc/os-release is unreadable; cannot identify OS."
     # shellcheck disable=SC1091
     id=$(. /etc/os-release && printf '%s' "${ID:-}")
     # shellcheck disable=SC1091
     version=$(. /etc/os-release && printf '%s' "${VERSION_ID:-}")
-    [[ $id == ubuntu && $version == 24.04 ]] ||
-        tf_die "unsupported OS ($id $version): Ubuntu 24.04 is required."
+    [[ $id == ubuntu && $version == 26.04 ]] ||
+        tf_die "unsupported OS ($id $version): Ubuntu 26.04 LTS is required."
 }
 
 tf_wait_for() {

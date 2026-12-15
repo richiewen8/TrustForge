@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 
 <!--
 Technitium DNS Server
@@ -1104,19 +1104,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                                         <div class="form-group">
                                                             <label class="col-sm-3 control-label">Software Update</label>
                                                             <div class="col-sm-8">
-                                                                <div class="checkbox">
-                                                                    <label>
-                                                                        <input id="chkDnsServerEnableCheckForUpdate" type="checkbox"> Enable Check For Update
-                                                                    </label>
-                                                                </div>
-                                                                <div style="padding-top: 5px; padding-left: 20px;">Enables the DNS Server to check if an update is available when the Check For Update API is called which usually occurs after a user logs into the Web Console.</div>
-
-                                                                <div class="checkbox">
-                                                                    <label>
-                                                                        <input id="chkDnsAppsEnableAutomaticUpdate" type="checkbox"> Enable Automatic Update
-                                                                    </label>
-                                                                </div>
-                                                                <div style="padding-top: 5px; padding-left: 20px;">The DNS Server will check for DNS Apps update once every day and will automatically download and install the updates.</div>
+                                                                <div style="padding-top: 5px; padding-left: 20px;">Online version checks, app catalogs, and automatic app updates are disabled for intranet deployments. Install reviewed updates from trusted release packages.</div>
                                                             </div>
                                                         </div>
                                                     </div>
@@ -1557,7 +1545,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                                             <pre>openssl pkcs12 -export -out "example.com.pfx" -inkey "privkey.pem" -in "cert.pem" -certfile "chain.pem"</pre>
                                                         </div>
 
-                                                        <div style="margin-top: 10px;"><a href="https://blog.technitium.com/2023/02/configuring-dns-over-quic-and-https3.html" target="_blank">Help: Configuring DNS-over-QUIC and HTTPS/3 For Technitium DNS Server</a></div>
+                                                        <div style="margin-top: 10px;">Help: Configuring DNS-over-QUIC and HTTPS/3 For Technitium DNS Server</div>
                                                     </div>
                                                 </div>
 
@@ -1578,14 +1566,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                                                         <input id="chkEnableDnsOverUdpProxy" type="checkbox"> Enable DNS-over-UDP-PROXY
                                                                     </label>
                                                                 </div>
-                                                                <div style="padding-top: 5px; padding-left: 20px;">Enable this option to accept DNS-over-UDP-PROXY requests. It implements the <a href="https://www.haproxy.org/download/1.8/doc/proxy-protocol.txt" target="_blank">PROXY Protocol</a> for both version 1 &amp; 2 over UDP datagram. It is mandatory to configure <b>Reverse Proxy Network ACL</b> below to allow requests coming from your reverse proxy server.</div>
+                                                                <div style="padding-top: 5px; padding-left: 20px;">Enable this option to accept DNS-over-UDP-PROXY requests. It implements the PROXY Protocol for both version 1 &amp; 2 over UDP datagram. It is mandatory to configure <b>Reverse Proxy Network ACL</b> below to allow requests coming from your reverse proxy server.</div>
 
                                                                 <div class="checkbox">
                                                                     <label>
                                                                         <input id="chkEnableDnsOverTcpProxy" type="checkbox"> Enable DNS-over-TCP-PROXY
                                                                     </label>
                                                                 </div>
-                                                                <div style="padding-top: 5px; padding-left: 20px;">Enable this option to accept DNS-over-TCP-PROXY requests. It implements the <a href="https://www.haproxy.org/download/1.8/doc/proxy-protocol.txt" target="_blank">PROXY Protocol</a> for both version 1 &amp; 2 over TCP connection. It is mandatory to configure <b>Reverse Proxy Network ACL</b> below to allow requests coming from your reverse proxy server.</div>
+                                                                <div style="padding-top: 5px; padding-left: 20px;">Enable this option to accept DNS-over-TCP-PROXY requests. It implements the PROXY Protocol for both version 1 &amp; 2 over TCP connection. It is mandatory to configure <b>Reverse Proxy Network ACL</b> below to allow requests coming from your reverse proxy server.</div>
 
                                                                 <div class="checkbox">
                                                                     <label>
@@ -1764,8 +1752,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                                             <pre>openssl pkcs12 -export -out "example.com.pfx" -inkey "privkey.pem" -in "cert.pem" -certfile "chain.pem"</pre>
                                                         </div>
 
-                                                        <div style="margin-top: 10px;"><a href="https://blog.technitium.com/2020/07/how-to-host-your-own-dns-over-https-and.html" target="_blank">Help: How To Host Your Own DNS-over-HTTPS, DNS-over-TLS, And DNS-over-QUIC Services</a></div>
-                                                        <div style="margin-top: 10px;"><a href="https://blog.technitium.com/2023/02/configuring-dns-over-quic-and-https3.html" target="_blank">Help: Configuring DNS-over-QUIC and HTTPS/3 For Technitium DNS Server</a></div>
+                                                        <div style="margin-top: 10px;">Help: How To Host Your Own DNS-over-HTTPS, DNS-over-TLS, And DNS-over-QUIC Services</div>
+                                                        <div style="margin-top: 10px;">Help: Configuring DNS-over-QUIC and HTTPS/3 For Technitium DNS Server</div>
                                                     </div>
                                                 </div>
 
@@ -1800,7 +1788,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                                             <div class="col-sm-8">
                                                                 <div class="radio">
                                                                     <label>
-                                                                        <input type="radio" name="rdRecursion" id="rdRecursionDeny" value="Deny">
+                                                                        <input type="radio" name="rdRecursion" id="rdRecursionDeny" value="Deny" checked>
                                                                         Deny Recursion
                                                                     </label>
                                                                     <div style="padding-top: 5px; padding-left: 20px;">Disables recursion so that this DNS Server works as authoritative only.</div>
@@ -1814,8 +1802,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                                                 </div>
                                                                 <div class="radio">
                                                                     <label>
-                                                                        <input type="radio" name="rdRecursion" id="rdRecursionAllowOnlyForPrivateNetworks" value="AllowOnlyForPrivateNetworks" checked>
-                                                                        Allow Recursion Only For Private Networks (default)
+                                                                        <input type="radio" name="rdRecursion" id="rdRecursionAllowOnlyForPrivateNetworks" value="AllowOnlyForPrivateNetworks">
+                                                                        Allow Recursion Only For Private Networks
                                                                     </label>
                                                                     <div style="padding-top: 5px; padding-left: 20px;">Select this option if you want to support recursion only on private networks. Any recursive request from a public network will be refused.</div>
                                                                 </div>
@@ -1847,21 +1835,21 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                                                         <input id="chkRandomizeName" type="checkbox"> Randomize Name
                                                                     </label>
                                                                 </div>
-                                                                <div style="padding-top: 5px; padding-left: 20px;">Enables <a href="https://datatracker.ietf.org/doc/draft-vixie-dnsext-dns0x20/" target="_blank">QNAME case randomization</a> when using UDP as the transport protocol to improve security.</div>
+                                                                <div style="padding-top: 5px; padding-left: 20px;">Enables QNAME case randomization when using UDP as the transport protocol to improve security.</div>
 
                                                                 <div class="checkbox">
                                                                     <label>
                                                                         <input id="chkQnameMinimization" type="checkbox"> QNAME Minimization
                                                                     </label>
                                                                 </div>
-                                                                <div style="padding-top: 5px; padding-left: 20px;">Enables <a href="https://datatracker.ietf.org/doc/rfc9156/" target="_blank">QNAME minimization</a> for recursive resolution to improve privacy.</div>
+                                                                <div style="padding-top: 5px; padding-left: 20px;">Enables QNAME minimization for recursive resolution to improve privacy.</div>
 
                                                                 <div class="checkbox">
                                                                     <label>
                                                                         <input id="chkLocallyServedDnsZones" type="checkbox"> Locally Served DNS Zones
                                                                     </label>
                                                                 </div>
-                                                                <div style="padding-top: 5px; padding-left: 20px;">Enables <a href="https://datatracker.ietf.org/doc/rfc6303/" target="_blank">Locally Served DNS Zones</a> and <a href="https://datatracker.ietf.org/doc/rfc6761/" target="_blank">Special-Use Domain Names</a> for recursive resolution to avoid leakage of queries and reduce load on the root servers. Create a Stub or Conditional Forwarder zone for each domain name that you want to resolve externally.</div>
+                                                                <div style="padding-top: 5px; padding-left: 20px;">Enables Locally Served DNS Zones and Special-Use Domain Names for recursive resolution to avoid leakage of queries and reduce load on the root servers. Create a Stub or Conditional Forwarder zone for each domain name that you want to resolve externally.</div>
                                                             </div>
                                                         </div>
 
@@ -1936,7 +1924,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                                                         <input id="chkServeStale" type="checkbox"> Enable Serve Stale
                                                                     </label>
                                                                 </div>
-                                                                <div style="padding-top: 5px; padding-left: 20px;">Enable the <a href="https://datatracker.ietf.org/doc/rfc8767/" target="_blank">Serve Stale</a> feature to improve resiliency by using expired or stale records in cache to respond when the DNS Server is unable to reach the upstream or authoritative name servers to refresh the expired records before the Max Wait Time configured below.</div>
+                                                                <div style="padding-top: 5px; padding-left: 20px;">Enable the Serve Stale feature to improve resiliency by using expired or stale records in cache to respond when the DNS Server is unable to reach the upstream or authoritative name servers to refresh the expired records before the Max Wait Time configured below.</div>
                                                             </div>
                                                         </div>
 
@@ -2179,7 +2167,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                                         <div style="margin-top: 10px;"><b>Note!</b> The DNS Server will use the data returned by the block list URLs to update the block list zone automatically. The expected file format is standard <code>hosts</code> file format, plain text file containing list of domains to block, wildcard block list file format, or <code>Adblock Plus</code> file format.</div>
                                                         <div style="margin-top: 10px;"><b>Warning!</b> The DNS Server loads all block lists in memory and thus it is expected that the server is provisioned with sufficient amount of memory to avoid out of memory issues. On average, 1 million domain names in block list take about 300 MB of memory. The block list update process requires additional memory to load the newly downloaded block lists before it replaces the previously loaded block lists in memory.</div>
                                                         <div style="margin-top: 10px;"><b>Note!</b> To customize the Quick Add drop down list, read the instructions given in the <code>www/json/readme.txt</code> file found in the installation folder.</div>
-                                                        <div style="margin-top: 10px;"><a href="https://blog.technitium.com/2018/10/blocking-internet-ads-using-dns-sinkhole.html" target="_blank">Help: Blocking Internet Ads Using DNS Sinkhole</a></div>
+                                                        <div style="margin-top: 10px;">Help: Blocking Internet Ads Using DNS Sinkhole</div>
                                                     </div>
                                                 </div>
 
@@ -2325,8 +2313,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                                         <div style="margin-top: 10px;"><b>Note!</b> The <code>https</code> URL scheme supports only DNS-over-HTTPS/2 and DNS-over-HTTPS/1.1 protocols. For DNS-over-HTTPS/3, use <code>h3</code> URL scheme instead of <code>https</code> but note that there wont be any protocol fallback if the connection attempt fails.</div>
                                                         <div style="margin-top: 10px;"><b>Note!</b> The DNS Server uses Epsilon-Greedy machine learning algorithm and will automatically learn which of the forwarders are answering faster without errors and will use those forwarders most of the time.</div>
                                                         <div style="margin-top: 10px;"><b>Note!</b> To customize the Quick Select drop down list, read the instructions given in the <code>www/json/readme.txt</code> file found in the installation folder.</div>
-                                                        <div style="margin-top: 10px;"><a href="https://blog.technitium.com/2018/06/configuring-dns-server-for-privacy.html" target="_blank">Help: Configuring DNS Server For Privacy & Security</a></div>
-                                                        <div style="margin-top: 10px;"><a href="https://blog.technitium.com/2023/02/configuring-dns-over-quic-and-https3.html" target="_blank">Help: Configuring DNS-over-QUIC and HTTPS/3 For Technitium DNS Server</a></div>
+                                                        <div style="margin-top: 10px;">Help: Configuring DNS Server For Privacy & Security</div>
+                                                        <div style="margin-top: 10px;">Help: Configuring DNS-over-QUIC and HTTPS/3 For Technitium DNS Server</div>
                                                     </div>
 
                                                     <div class="well well-sm form-horizontal">
@@ -2882,7 +2870,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                                                         <input id="chkBlockLocallyAdministeredMacAddresses" type="checkbox"> Block Locally Administered MAC Addresses
                                                                     </label>
                                                                 </div>
-                                                                <div style="padding-top: 5px; padding-left: 20px;">Enable this option to stop dynamic IP address allocation for clients with locally administered MAC addresses. MAC address with 0x02 bit set in the first octet indicate a <a href="https://en.wikipedia.org/wiki/MAC_address" target="_blank">locally administered</a> MAC address which usually means that the device is not using its original MAC address.</div>
+                                                                <div style="padding-top: 5px; padding-left: 20px;">Enable this option to stop dynamic IP address allocation for clients with locally administered MAC addresses. MAC address with 0x02 bit set in the first octet indicate a locally administered MAC address which usually means that the device is not using its original MAC address.</div>
                                                             </div>
 
                                                             <div class="col-sm-offset-3 col-sm-8">
@@ -3077,7 +3065,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                                     <div class="form-group">
                                                         <label for="txtAdminSsoAuthority" class="col-sm-3 control-label">Authority (Issuer)</label>
                                                         <div class="col-sm-7">
-                                                            <input type="text" class="form-control" id="txtAdminSsoAuthority" maxlength="255" placeholder="https://auth.example.com">
+                                                            <input type="text" class="form-control" id="txtAdminSsoAuthority" maxlength="255" placeholder="https://id.trustforge.internal/realms/example">
                                                             <div style="padding-top: 5px;">The OpenID Connect (OIDC) Authority URL.</div>
                                                         </div>
                                                     </div>
@@ -3101,7 +3089,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                                     <div class="form-group">
                                                         <label for="txtAdminSsoMetadataAddress" class="col-sm-3 control-label">Metadata Address (Optional)</label>
                                                         <div class="col-sm-7">
-                                                            <input type="text" class="form-control" id="txtAdminSsoMetadataAddress" maxlength="255" placeholder="https://auth.example.com/.well-known/openid-configuration">
+                                                            <input type="text" class="form-control" id="txtAdminSsoMetadataAddress" maxlength="255" placeholder="https://id.trustforge.internal/realms/example/.well-known/openid-configuration">
                                                             <div style="padding-top: 5px;">The OpenID Connect (OIDC) metadata discovery URL to be used instead of the default one. Configure this option only if the Single Sign-On (SSO) provider uses a different discovery URL.</div>
                                                         </div>
                                                     </div>
@@ -3642,39 +3630,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
                                     <div class="about" style="text-align: center;">
                                         <img src="img/logo.png" alt="Technitium Logo" />
-                                        <h1>Technitium DNS Server</h1>
+                                        <h1>TrustForge DNS Service</h1>
                                         <p>Version <span id="lblAboutVersion"></span></p>
                                         <p>Server up since <span id="lblAboutUptime"></span></p>
                                         <p style="max-width: 800px; margin: 0 auto 10px auto;">
                                             Copyright (C) 2026  Shreyas Zare (shreyas@technitium.com)<br />
                                             This program comes with ABSOLUTELY NO WARRANTY. This is free software, and you are welcome to redistribute it under certain conditions.<br />
                                         </p>
-                                        <p>Source code available under <a href="https://go.technitium.com/?id=24" target="_blank">GNU General Public License v3.0</a> on <a href="https://github.com/TechnitiumSoftware/DnsServer" target="_blank"><i class="fa fa-github"></i>&nbsp;GitHub</a></p>
-
-                                        <h3 style="margin-top: 40px;"><a href="https://go.technitium.com/?id=23" target="_blank">What's New?</a></h3>
-                                        <p>Read the <a href="https://go.technitium.com/?id=23" target="_blank">change log</a> to know what's new in this release.</p>
-
-                                        <h3 style="margin-top: 40px;"><a href="https://github.com/TechnitiumSoftware/DnsServer/blob/master/APIDOCS.md" target="_blank">API Documentation</a></h3>
-                                        <p>The DNS Server HTTP API allows any 3rd party app or script to configure the DNS Server. The HTTP API is used by this web console and thus all the actions that this web console does can be performed via the API. Read the <a href="https://github.com/TechnitiumSoftware/DnsServer/blob/master/APIDOCS.md" target="_blank">HTTP API documentation</a> for complete details.</p>
-
-                                        <h3 style="margin-top: 40px;"><a href="https://go.technitium.com/?id=25" target="_blank">Help Topics</a></h3>
-                                        <p>Read the latest <a href="https://go.technitium.com/?id=25" target="_blank">online help topics</a> which contains the DNS Server user manual and covers frequently asked questions.</p>
-
-                                        <h3 style="margin-top: 40px;">Support</h3>
-                                        <p>For support, send an email to <a href="mailto:support@technitium.com" target="_blank">support@technitium.com</a>.</p>
-                                        <p>
-                                            Follow <a href="https://mastodon.social/@technitium" target="_blank">@technitium@mastodon.social</a> on Mastodon.<br />
-                                            Checkout <a href="https://blog.technitium.com/" target="_blank">Technitium Blog</a>.
-                                        </p>
-                                        <p>
-                                            Join <a href="https://www.reddit.com/r/technitium/" target="_blank">/r/technitium</a> on Reddit.
-                                        </p>
-
-                                        <h3 style="margin-top: 40px;"><a href="https://go.technitium.com/?id=35" target="_blank">Donate</a></h3>
-                                        <p>Make a contribution to Technitium and help making new software, updates, and features possible.</p>
-                                        <p>
-                                            <a href="https://go.technitium.com/?id=35" target="_blank">Donate Now!</a>
-                                        </p>
+                                        <p>Embedded DNS engine licensed under the GNU General Public License v3.0.</p>
                                     </div>
 
                                 </div>
@@ -4152,7 +4115,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                     <div class="radio">
                                         <label>
                                             <input type="radio" name="rdAddZoneType" value="SecondaryRoot">
-                                            Secondary ROOT Zone (<a href="https://datatracker.ietf.org/doc/rfc8806/" target="_blank">RFC 8806</a>)
+                                            Secondary ROOT Zone (RFC 8806)
                                         </label>
                                     </div>
                                 </div>
@@ -4250,7 +4213,7 @@ ns1.example.com ([2001:db8::])
                                 <div class="col-sm-7">
                                     <div class="checkbox">
                                         <label>
-                                            <input id="chkAddZoneValidateZone" type="checkbox"> Use <a href="https://datatracker.ietf.org/doc/rfc8976/" target="_blank">ZONEMD</a> to Validate Zone
+                                            <input id="chkAddZoneValidateZone" type="checkbox"> Use ZONEMD to Validate Zone
                                         </label>
                                         <div style="padding-top: 5px; padding-left: 20px;">When enabled, the secondary zone will be validated using the ZONEMD record after every zone transfer. The zone will get disabled if the validation fails. The zone must be DNSSEC signed for the validation to work.</div>
                                     </div>
@@ -4306,7 +4269,7 @@ ns1.example.com ([2001:db8::])
                                         When using "This Server", if a record does not exists in the zone then the request is forwarded to the DNS Server's resolver internally. This allows you to override any record for the forwarded domain name or control its DNSSEC validation.
                                     </div>
 
-                                    <input id="txtAddZoneForwarder" type="text" class="form-control" placeholder="8.8.8.8">
+                                    <input id="txtAddZoneForwarder" type="text" class="form-control" placeholder="10.0.0.53">
 
                                     <div style="padding-top: 5px;">Enter a forwarder server address above. You can add more forwarders by adding FWD records after the zone is added.</div>
                                 </div>
@@ -4386,7 +4349,7 @@ ns1.example.com ([2001:db8::])
                     </div>
                     <div class="modal-footer">
                         <div class="pull-left" style="text-align: left;">
-                            <a href="https://blog.technitium.com/2022/06/how-to-self-host-your-own-domain-name.html" target="_blank">Help: How To Self Host Your Own Domain Name</a>
+                            Help: How To Self Host Your Own Domain Name
                         </div>
                         <div class="pull-right">
                             <button id="btnAddZone" type="submit" class="btn btn-primary" data-loading-text="Adding..." onclick="addZone(); return false;">Add</button>
@@ -4944,7 +4907,7 @@ MII...
                                             When using "This Server", if a record does not exists in the zone then the request is forwarded to the DNS Server's resolver internally. This allows you to override any record for the forwarded domain name or control its DNSSEC validation.
                                         </div>
 
-                                        <input id="txtAddEditRecordDataForwarder" type="text" class="form-control" placeholder="8.8.8.8">
+                                        <input id="txtAddEditRecordDataForwarder" type="text" class="form-control" placeholder="10.0.0.53">
                                     </div>
                                 </div>
 
@@ -5410,7 +5373,7 @@ ns1.example.com ([2001:db8::])
                                             <div class="col-sm-7">
                                                 <div class="checkbox">
                                                     <label>
-                                                        <input id="chkZoneOptionsValidateZone" type="checkbox"> Use <a href="https://datatracker.ietf.org/doc/rfc8976/" target="_blank">ZONEMD</a> to Validate Zone
+                                                        <input id="chkZoneOptionsValidateZone" type="checkbox"> Use ZONEMD to Validate Zone
                                                     </label>
                                                     <div style="padding-top: 5px; padding-left: 20px;">When enabled, the secondary zone will be validated using the ZONEMD record after every zone transfer. The zone will get disabled if the validation fails. The zone must be DNSSEC signed for the validation to work.</div>
                                                 </div>
@@ -5907,7 +5870,7 @@ MII...
                                     <span>(valid range 0-50, recommended 0)</span>
                                 </div>
                                 <div class="col-sm-offset-4 col-sm-8" style="padding-top: 5px;">
-                                    The number of iterations used by NSEC3 for hashing the domain names. It is recommended to use 0 iterations since more iterations will increase computational costs for both the DNS Server and resolver while not providing much value against "zone walking" [<a href="https://www.rfc-editor.org/rfc/rfc9276.html#name-iterations" target="_blank">RFC 9276</a>].
+                                    The number of iterations used by NSEC3 for hashing the domain names. It is recommended to use 0 iterations since more iterations will increase computational costs for both the DNS Server and resolver while not providing much value against "zone walking" [RFC 9276].
                                 </div>
                             </div>
 
@@ -5918,7 +5881,7 @@ MII...
                                     <span>bytes (valid range 0-32, recommended 0)</span>
                                 </div>
                                 <div class="col-sm-offset-4 col-sm-8" style="padding-top: 5px;">
-                                    The number of bytes of random salt to generate to be used with the NSEC3 hash computation. It is recommended to not use salt by setting the length to 0 [<a href="https://www.rfc-editor.org/rfc/rfc9276.html#name-salt" target="_blank">RFC 9276</a>].
+                                    The number of bytes of random salt to generate to be used with the NSEC3 hash computation. It is recommended to not use salt by setting the length to 0 [RFC 9276].
                                 </div>
                             </div>
                         </div>
@@ -5948,7 +5911,7 @@ MII...
                 </div>
                 <div class="modal-footer">
                     <div class="pull-left" style="padding: 6px 0;">
-                        <a href="https://blog.technitium.com/2022/07/how-to-secure-your-domain-name-with-.html" target="_blank">Help: How To Secure Your Domain Name With DNSSEC</a>
+                        Help: How To Secure Your Domain Name With DNSSEC
                     </div>
                     <div class="pull-right">
                         <button id="btnDnssecSignZone" type="submit" class="btn btn-primary" data-loading-text="Signing..." onclick="signPrimaryZone(); return false;">Sign Zone</button>
@@ -6241,7 +6204,7 @@ MII...
                                         <span>(valid range 0-50, recommended 0)</span>
                                     </div>
                                     <div class="col-sm-offset-4 col-sm-8" style="padding-top: 5px;">
-                                        The number of iterations used by NSEC3 for hashing the domain names. It is recommended to use 0 iterations since more iterations will increase computational costs for both the DNS Server and resolver while not providing much value against "zone walking" [<a href="https://www.rfc-editor.org/rfc/rfc9276.html#name-iterations" target="_blank">RFC 9276</a>].
+                                        The number of iterations used by NSEC3 for hashing the domain names. It is recommended to use 0 iterations since more iterations will increase computational costs for both the DNS Server and resolver while not providing much value against "zone walking" [RFC 9276].
                                     </div>
                                 </div>
 
@@ -6252,7 +6215,7 @@ MII...
                                         <span>bytes (valid range 0-32, recommended 0)</span>
                                     </div>
                                     <div class="col-sm-offset-4 col-sm-8" style="padding-top: 5px;">
-                                        The number of bytes of random salt to generate to be used with the NSEC3 hash computation. It is recommended to not use salt by setting the length to 0 [<a href="https://www.rfc-editor.org/rfc/rfc9276.html#name-salt" target="_blank">RFC 9276</a>].
+                                        The number of bytes of random salt to generate to be used with the NSEC3 hash computation. It is recommended to not use salt by setting the length to 0 [RFC 9276].
                                     </div>
                                 </div>
                             </div>
@@ -7173,7 +7136,7 @@ MII...
                     </div>
                     <div class="modal-footer">
                         <div class="pull-left">
-                            <a href="https://blog.technitium.com/2025/11/understanding-clustering-and-how-to.html" target="_blank">Help: Understanding Clustering And How To Configure It</a>
+                            Help: Understanding Clustering And How To Configure It
                         </div>
                         <div class="pull-right">
                             <button type="submit" class="btn btn-primary" data-loading-text="Working..." onclick="initializeNewCluster(this); return false;">Initialize</button>
@@ -7299,7 +7262,7 @@ MII...
                     </div>
                     <div class="modal-footer">
                         <div class="pull-left">
-                            <a href="https://blog.technitium.com/2025/11/understanding-clustering-and-how-to.html" target="_blank">Help: Understanding Clustering And How To Configure It</a>
+                            Help: Understanding Clustering And How To Configure It
                         </div>
                         <div class="pull-right">
                             <button type="submit" class="btn btn-primary" data-loading-text="Joining..." onclick="initializeJoinCluster(this); return false;">Join</button>

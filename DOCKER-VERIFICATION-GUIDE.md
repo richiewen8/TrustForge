@@ -221,7 +221,7 @@ bash scripts/docker-verify.sh clean
 bash scripts/docker-verify.sh build --no-cache
 
 # 检查网络连接
-docker pull ubuntu:24.04
+docker pull ubuntu:26.04
 ```
 
 ### 脚本权限问题
@@ -443,4 +443,4 @@ pandoc test-results.txt -o test-results.html
 
 **最后更新**：2026-11-24  
 **支持版本**：TrustForge 0.1.0+  
-**测试平台**：Ubuntu 24.04 LTS in Docker
+**测试平台**：Ubuntu 26.04 LTS in Docker

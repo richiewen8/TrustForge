@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# TrustForge bare-metal installer: Ubuntu 24.04, systemd, no Docker.
+# TrustForge bare-metal installer: Ubuntu 26.04 LTS, systemd, no Docker.
 # Every decision this script freezes at first boot is explained in BAREMETAL.md.
 set -euo pipefail
 
@@ -23,7 +23,7 @@ API_PORT=5000
 DNS_UI_PORT=5380
 DNS_PORT=53
 PGDG_KEY_URL=https://www.postgresql.org/media/keys/ACCC4CF8.asc
-MS_REPO_DEB=https://packages.microsoft.com/config/ubuntu/24.04/packages-microsoft-prod.deb
+MS_REPO_DEB=https://packages.microsoft.com/config/ubuntu/26.04/packages-microsoft-prod.deb
 DOTNET_INSTALL_URL=https://dot.net/v1/dotnet-install.sh
 DOTNET_CHANNEL=10.0
 LIB_PROJECTS=(TechnitiumLibrary.ByteTree TechnitiumLibrary.Net TechnitiumLibrary.Security.OTP)
@@ -84,7 +84,7 @@ usage() {
 Usage: install.sh [OPTION]...
 
 Installs TrustForge (API + embedded DNS engine) with PostgreSQL 17 on a physical or virtual
-Ubuntu 24.04 host, with no container runtime. Run it as root. It refuses to run inside a container
+Ubuntu 26.04 LTS host, with no container runtime. Run it as root. It refuses to run inside a container
 and refuses to coexist with a Docker deployment of TrustForge.
 
 Two inputs are supported, and the choice between them is explicit rather than guessed:
@@ -122,10 +122,10 @@ Options:
                            /etc/resolv.conf at TrustForge (127.0.0.1) once DNS is listening.
   --with-step-ca           Also install and start local Smallstep step-ca (ACME + CRL).
   --use-apt-step-ca        Use prebuilt step-ca from APT instead of building patched binary.
-  --with-local-oidc        Also install local Keycloak OIDC provider (requires HTTPS proxy or Dev).
+  --with-local-oidc        Also install local Keycloak OIDC provider.
   --with-acme-dns          Also configure Technitium challenge zone, API token, and ACME worker.
   --with-self-tls          Also install local trustforge-certctl and Nginx HTTPS reverse proxy.
-  --all-in-one             Enable --free-port-53 --with-step-ca --with-local-oidc --with-acme-dns --with-self-tls.
+  --all-in-one             Install local DNS, PostgreSQL, Keycloak, step-ca and HTTPS proxy in one run.
   --zone ZONE              Challenge DNS zone for --with-acme-dns (default: trustforge.internal).
   --api-domain FQDN        HTTPS domain for TrustForge API (default: api.<zone>).
   --ca-domain FQDN         HTTPS domain for local step-ca (default: ca.<zone>).
@@ -234,7 +234,7 @@ resolve_library_dir() {
     TECH_LIBRARY=$(cd -- "$TECH_LIBRARY" 2>/dev/null && pwd) || TECH_LIBRARY=$parent/TechnitiumLibrary
 }
 
-# Flat, single-level string keys only, read with sed: jq is not in the ubuntu:24.04 base image and
+# Flat, single-level string keys only, read with sed: jq is not in the ubuntu:26.04 base image and
 # this has to work on a host that has installed nothing yet. An unknown key yields an empty string,
 # which every caller then rejects rather than trusting.
 manifest_value() {
@@ -541,22 +541,22 @@ require_root_and_systemd() {
     [[ $(ps --no-headers -o comm 1 | tr -d '\n') == systemd ]] || die "PID 1 is not systemd; there is no sysvinit or openrc path here."
 }
 
-require_ubuntu_2404() {
+require_ubuntu_2604() {
     local id="" version=""
     [[ -r /etc/os-release ]] || die "/etc/os-release is unreadable; cannot identify the distribution."
     # shellcheck disable=SC1091
     id=$(. /etc/os-release && printf '%s' "${ID:-}")
     # shellcheck disable=SC1091
     version=$(. /etc/os-release && printf '%s' "${VERSION_ID:-}")
-    [[ $id == ubuntu && $version == 24.04 ]] ||
-        die "unsupported host ($id $version): this installer is Ubuntu 24.04 only. Use the Docker path from DEPLOYMENT.md elsewhere."
+    [[ $id == ubuntu && $version == 26.04 ]] ||
+        die "unsupported host ($id $version): this installer is Ubuntu 26.04 LTS only. Use the Docker path from DEPLOYMENT.md elsewhere."
     if [[ -e /.dockerenv ]]; then
         die "running inside a container; the bare-metal path assumes a host. Use DEPLOYMENT.md's Docker Compose setup instead."
     fi
     if grep -qaE '(docker|containerd|kubepods|lxc|snapshot)' /proc/1/cgroup 2>/dev/null; then
         die "PID 1 sits in a container cgroup; refusing to install."
     fi
-    ok "Ubuntu 24.04 on systemd, not containerised"
+    ok "Ubuntu 26.04 LTS on systemd, not containerised"
 }
 
 require_build_inputs() {
@@ -729,12 +729,16 @@ check_outbound() {
     # api.nuget.org is only worth probing when something on this host is about to restore packages.
     # In package mode the bytes are already published, so demanding the feed would be a lie in the
     # preflight and an unnecessary failure for an air-gapped-ish mirror of dot.net plus PGDG.
+    local codename=""
+    # shellcheck disable=SC1091
+    codename=$(. /etc/os-release && printf '%s' "${VERSION_CODENAME:-}")
+    [[ -n $codename ]] || die "VERSION_CODENAME is missing from /etc/os-release."
     local urls=("$DOTNET_INSTALL_URL")
     if [[ $INSTALL_MODE == source ]]; then
         urls+=(https://api.nuget.org/v3/index.json)
     fi
     if [[ $SKIP_POSTGRES -eq 0 ]]; then
-        urls+=("https://apt.postgresql.org/pub/repos/apt/dists/noble-pgdg/Release")
+        urls+=("https://apt.postgresql.org/pub/repos/apt/dists/${codename}-pgdg/Release")
     fi
     local url
     for url in "${urls[@]}"; do
@@ -766,7 +770,7 @@ check_dns_seed_state() {
 
 run_preflight() {
     log "preflight (read-only)"
-    require_ubuntu_2404
+    require_ubuntu_2604
     require_build_inputs
     check_ports
     check_docker_coexistence
@@ -796,7 +800,7 @@ print_plan() {
     cat <<EOF
 
 Ordered mutations that would follow:
-  1  apt-get install ca-certificates curl gnupg git openssh-client openssl libicu74 dnsutils
+  1  apt-get install ca-certificates curl gnupg git openssh-client openssl ICU dnsutils
   2  add the PGDG apt source (signed-by /etc/apt/keyrings/postgresql.gpg), install postgresql-$PG_VERSION,
      start postgresql@$PG_VERSION-$PG_CLUSTER
   3  fetch $MS_REPO_DEB for libmsquic; failure here only costs DoQ/DoH3
@@ -817,7 +821,7 @@ EOF
 }
 
 ensure_apt_prerequisites() {
-    local icu
+    local icu icu_pkg
     export DEBIAN_FRONTEND=noninteractive
     apt-get -qq update || die "apt-get update failed; no packages could be installed."
     apt-get -qq -y --no-install-recommends install \
@@ -826,21 +830,27 @@ ensure_apt_prerequisites() {
     icu=$(ldconfig -p 2>/dev/null | grep -c libicu || true)
     if [[ $icu == 0 ]]; then
         log "installing ICU (the runtime needs it)"
-        apt-get -qq -y --no-install-recommends install libicu74 ||
-            die "libicu74 is not installable here; .NET cannot run without an ICU build."
+        icu_pkg=$(apt-cache pkgnames | grep -E '^libicu[0-9]+$' | sort -V | tail -n1)
+        [[ -n $icu_pkg ]] || die "no versioned ICU runtime package is available; .NET cannot run without ICU."
+        apt-get -qq -y --no-install-recommends install "$icu_pkg" ||
+            die "$icu_pkg is not installable here; .NET cannot run without an ICU build."
     fi
     apt-get -qq -y --no-install-recommends install dnsutils || hint "dnsutils missing: BAREMETAL.md's dig checks will not run."
 }
 
 install_postgres_repo() {
+    local codename=""
     [[ $SKIP_POSTGRES -eq 1 ]] && { log "--skip-postgres: not adding the PGDG source"; return 0; }
+    # shellcheck disable=SC1091
+    codename=$(. /etc/os-release && printf '%s' "${VERSION_CODENAME:-}")
+    [[ -n $codename ]] || die "VERSION_CODENAME is missing from /etc/os-release."
     install -d -m 0755 /etc/apt/keyrings
     if [[ ! -f /etc/apt/keyrings/postgresql.gpg ]]; then
         curl -fsS --max-time 90 "$PGDG_KEY_URL" | gpg --dearmor --yes -o /etc/apt/keyrings/postgresql.gpg ||
             die "could not dearmor the PGDG signing key."
         chmod 0644 /etc/apt/keyrings/postgresql.gpg
     fi
-    printf 'deb [signed-by=/etc/apt/keyrings/postgresql.gpg] https://apt.postgresql.org/pub/repos/apt noble-pgdg main\n' \
+    printf 'deb [signed-by=/etc/apt/keyrings/postgresql.gpg] https://apt.postgresql.org/pub/repos/apt %s-pgdg main\n' "$codename" \
         >/etc/apt/sources.list.d/pgdg.list
     chmod 0644 /etc/apt/sources.list.d/pgdg.list
     # Falling back to Ubuntu's PostgreSQL is refused on purpose: every validation record in this

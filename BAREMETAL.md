@@ -1,6 +1,6 @@
 # TrustForge on a physical Linux host (no Docker)
 
-`deploy/bare-metal/install.sh` installs TrustForge as a systemd service on **Ubuntu 24.04**, with
+`deploy/bare-metal/install.sh` installs TrustForge as a systemd service on **Ubuntu 26.04**, with
 PostgreSQL 17 from the PGDG apt repository, on a host with no container runtime. It has two modes, and
 they install the same shape of application — framework-dependent, RID-less — from different places:
 
@@ -25,9 +25,14 @@ off the machine entirely.
 ```sh
 sudo bash deploy/bare-metal/install.sh --check-only    # read-only preflight, changes nothing
 sudo bash deploy/bare-metal/install.sh --dry-run       # preflight, then print the plan
-sudo bash deploy/bare-metal/install.sh --oidc-authority https://id.internal/realms/trustforge \
-                                    --oidc-audience trustforge-api
+sudo bash deploy/bare-metal/install.sh --all-in-one --yes
 ```
+
+`--all-in-one --yes` is the unattended, single-command path for a new server. During installation
+it downloads the .NET runtime, PostgreSQL packages, Keycloak and certificate tooling. TrustForge,
+PostgreSQL, OIDC, DNS and the certificate authority then run locally; normal operation does not
+depend on an external identity provider or certificate service. Point intranet clients at this
+server for DNS and install its local CA root on clients to trust the HTTPS endpoints.
 
 `bash` rather than `./` because a Windows-authored checkout, a copied tree, or an unpacked tar can all
 lose the exec bit; the script declares its interpreter on line 1 either way.
@@ -44,7 +49,7 @@ lose the exec bit; the script declares its interpreter on line 1 either way.
 | Runtime config | `/etc/trustforge/trustforge.env` (0600, root) | `docker-compose.yml` environment block |
 | Release layout | `/opt/trustforge/app/<release>` + `current` symlink | one immutable image |
 
-The installer refuses to run unless: the host is Ubuntu 24.04 on systemd and not containerised,
+The installer refuses to run unless: the host is Ubuntu 26.04 on systemd and not containerised,
 port 53/tcp+udp and 5380/tcp and 5000/tcp are free, no Docker TrustForge stack exists on the host,
 PostgreSQL 17 is installable, and its build inputs are present — the source checkout with the
 TechnitiumLibrary projects in build mode, or a release package that passes its own validation in
@@ -57,20 +62,24 @@ stage of this repository's own `Dockerfile`, copies `/out/publish` out of it, an
 `deploy/release/make-package.sh`. The package and the container image are therefore one build, not two
 builds that were compared afterwards. Nothing is compiled on your host in this mode.
 
+Use the updated 0.1.1 package built from the Ubuntu 26.04 workflow. If you downloaded 0.1.1 before
+the release was rebuilt, download the archive and checksum again.
+
 ```sh
-sha256sum -c trustforge-0.1.0-linux.tar.gz.sha256      # verify before unpacking as root
-tar -xzf trustforge-0.1.0-linux.tar.gz
-cd trustforge-0.1.0-linux
+RELEASE_VERSION=VERSION_FROM_RELEASE
+sha256sum -c "trustforge-${RELEASE_VERSION}-linux.tar.gz.sha256"  # verify before unpacking as root
+tar -xzf "trustforge-${RELEASE_VERSION}-linux.tar.gz"
+cd "trustforge-${RELEASE_VERSION}-linux"
 sudo bash deploy/bare-metal/install.sh --check-only
-sudo bash deploy/bare-metal/install.sh --oidc-authority https://id.internal/realms/trustforge \
-                                    --oidc-audience trustforge-api
+sudo bash deploy/bare-metal/install.sh --all-in-one --yes
 ```
 
 Or leave the archive where it downloaded and point a checkout's installer at it:
 
 ```sh
-sudo bash deploy/bare-metal/install.sh --package-file ~/downloads/trustforge-0.1.0-linux.tar.gz \
-    --oidc-authority https://id.internal/realms/trustforge --oidc-audience trustforge-api
+RELEASE_VERSION=VERSION_FROM_RELEASE
+sudo bash deploy/bare-metal/install.sh \
+    --package-file "$HOME/downloads/trustforge-${RELEASE_VERSION}-linux.tar.gz" --all-in-one --yes
 ```
 
 `install.sh --validate-package ARCHIVE` runs the archive checks without root and without changing
@@ -86,10 +95,10 @@ library from the target — and nothing else:
 
 | Still required | Why |
 | --- | --- |
-| Ubuntu 24.04, systemd, root, not a container | the unit file, the service account, and the guards that refuse everything else |
+| Ubuntu 26.04, systemd, root, not a container | the unit file, the service account, and the guards that refuse everything else |
 | Outbound HTTPS to `dot.net` | the release is framework-dependent, so the ASP.NET Core 10 shared runtime is installed on the host |
 | Outbound HTTPS to `apt.postgresql.org` | PostgreSQL 17 comes from PGDG, unless `--skip-postgres` |
-| A reachable OIDC issuer | `Authentication__Authority` and `__Audience` are mandatory and are discovered during install |
+| OIDC | Use `--all-in-one` for local Keycloak, or configure a reachable internal issuer yourself |
 | The on-target checklist at the end of this file | CI validates the package; it cannot start a service on hardware it does not have |
 
 `--source-dir` and `--technitium-library` are hard errors in package mode rather than silently ignored,
@@ -130,7 +139,7 @@ reads only those forever. Editing `/etc/trustforge/trustforge.env` afterwards is
 | --- | --- | --- |
 | `DNS_SERVER_WEB_SERVICE_LOCAL_ADDRESSES` | `127.0.0.1` | The console defaults to `0.0.0.0:5380` (`DnsWebService.cs:105,108`). Under Docker the `127.0.0.1:` host mapping was the only guard; on a host there is none, and the console is Technitium-authenticated, not OIDC. |
 | `DNS_SERVER_ADMIN_PASSWORD_FILE` | `/etc/trustforge/secrets/dns-admin-password` | Without it the engine creates **admin/admin**. The variable also does **not** rotate the password once `auth.config` exists — rotate in the DNS console. |
-| `DNS_SERVER_RECURSION` | `AllowOnlyForPrivateNetworks` | An open resolver on a physical network. |
+| `DNS_SERVER_RECURSION` | `Deny` | Offline-first default: answers configured authoritative zones only and makes no recursive queries to public DNS. Enable recursion only when you have an internal resolver/forwarder and firewall egress restricted to it. |
 | `DNS_SERVER_ENABLE_BLOCKING` | `false` | A blocklist enabled at seed time silently swallows `_acme-challenge` lookups and OIDC discovery. |
 | `DNS_SERVER_LOG_MAX_LOG_FILE_DAYS`, `DNS_SERVER_STATS_MAX_STAT_FILE_DAYS` | 30 / 90 | A container volume gets pruned by `down -v`; `/var/log` on a host just fills. |
 | Any listener on port 53 | — | **No environment variable moves the DNS port off 53.** `DnsServerHostedService.cs:24` passes `throwIfBindFails: true`, so an occupied 53 terminates the whole API process rather than degrading. |
@@ -160,7 +169,7 @@ token that `TechnitiumDns:ApiTokenSecretRef` points at, and re-point step-ca's r
 ## Freeing port 53
 
 The installer detects an occupied 53 and stops; it will not reconfigure your resolver. On a default
-Ubuntu 24.04 install `systemd-resolved` holds `127.0.0.53:53`:
+Ubuntu 26.04 install `systemd-resolved` holds `127.0.0.53:53`:
 
 ```sh
 sudo mkdir -p /etc/systemd/resolved.conf.d
@@ -169,10 +178,11 @@ sudo systemctl restart systemd-resolved
 sudo rm -f /etc/resolv.conf && printf 'nameserver 127.0.0.1\n' | sudo tee /etc/resolv.conf
 ```
 
-Losing the stub listener means this host resolves through TrustForge itself once it is running, so
-keep a working `DNS_SERVER_FORWARDERS` in the env file before the first start (`install.sh` leaves it
-to the code default of public forwarders otherwise). `uninstall.sh` does not exist; to undo this,
-delete the drop-in, restart `systemd-resolved`, and restore `/etc/resolv.conf`.
+Losing the stub listener means this host resolves through TrustForge itself once it is running. The
+default `DNS_SERVER_RECURSION=Deny` serves TrustForge's authoritative zones without sending recursive
+queries outside the host. If clients need other intranet names, configure an internal resolver and
+explicitly enable recursion while restricting DNS egress to that resolver. `uninstall.sh` does not
+exist; to undo this, delete the drop-in, restart `systemd-resolved`, and restore `/etc/resolv.conf`.
 
 ## TLS and exposure
 
@@ -184,9 +194,13 @@ socket plus `127.0.0.1` only.
 
 The unit is `ProtectSystem=strict` with an explicit `ReadWritePaths` list, `PrivateTmp`,
 `NoNewPrivileges`, `RestrictAddressFamilies` and a `CapabilityBoundingSet` limited to
-`CAP_NET_BIND_SERVICE` for port 53. Outbound, the process needs: NTP, the OIDC issuer, the step-ca
-directory over HTTPS, TCP 22 to each managed service, and `https://go.technitium.com` (the engine's
-update check is on by default, `DnsServer.cs:477`).
+`CAP_NET_BIND_SERVICE` for port 53. The embedded DNS engine does not contact a public update service
+or app catalog. For an isolated runtime, use internal OIDC and step-ca endpoints, internal NTP and
+internal SSH targets. Recursion defaults to `Deny`, so DNS lookups stay within configured authoritative
+zones. If you enable recursion for an internal resolver, restrict DNS egress to it at the network
+firewall.
+Outbound access used during installation to fetch packages and the .NET runtime is not needed after
+installation completes.
 
 ## Upgrade and rollback
 
@@ -269,7 +283,7 @@ parent directory), and it writes only into the git-ignored `deploy/bare-metal/di
 The two checks it wraps are worth knowing individually. From the repository root:
 
 ```sh
-docker run --rm -e DEBIAN_FRONTEND=noninteractive -v "$PWD":/work -w /work ubuntu:24.04 bash -c \
+docker run --rm -e DEBIAN_FRONTEND=noninteractive -v "$PWD":/work -w /work ubuntu:26.04 bash -c \
   'apt-get update -qq && apt-get install -y -qq shellcheck systemd &&
    bash -n deploy/bare-metal/install.sh &&
    shellcheck -S style deploy/bare-metal/install.sh'
@@ -283,7 +297,7 @@ without it, the `systemd` package stops the container on a tzdata question.
 /opt/dotnet/dotnet is not executable` — an artefact of the empty container, not a defect in the unit:
 
 ```sh
-docker run --rm -e DEBIAN_FRONTEND=noninteractive -v "$PWD":/work -w /work ubuntu:24.04 bash -c \
+docker run --rm -e DEBIAN_FRONTEND=noninteractive -v "$PWD":/work -w /work ubuntu:26.04 bash -c \
   'apt-get update -qq && apt-get install -y -qq systemd &&
    install -d /opt/dotnet /opt/trustforge/app/current /etc/trustforge &&
    printf "#!/bin/sh\nexit 0\n" >|/opt/dotnet/dotnet && chmod 0755 /opt/dotnet/dotnet &&

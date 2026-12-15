@@ -280,7 +280,7 @@ $(function () {
     var headerHtml = $("#header").html();
 
     $("#header").html("<div class=\"title\"><a href=\".\"><img src=\"img/logo25x25.png\" alt=\"Technitium Logo\" /><span class=\"text\" style=\"color: #ffffff;\">Technitium</span></a>" + headerHtml + "</div>");
-    $("#footer").html("<div class=\"content\"><a href=\"https://technitium.com/\" target=\"_blank\">Technitium</a> | <a href=\"https://blog.technitium.com/\" target=\"_blank\">Blog</a> | <a href=\"https://go.technitium.com/?id=35\" target=\"_blank\">Donate</a> | <a href=\"https://dnsclient.net/\" target=\"_blank\">DNS Client</a> | <a href=\"https://github.com/TechnitiumSoftware/DnsServer\" target=\"_blank\"><i class=\"fa fa-github\"></i>&nbsp;GitHub</a> | <a href=\"#\" onclick=\"showAbout(); return false;\">About</a></div>");
+    $("#footer").html("<div class=\"content\">TrustForge | Embedded DNS Service | <a href=\"#\" onclick=\"showAbout(); return false;\">About</a></div>");
 
     loadQuickBlockLists();
     loadQuickForwardersList();
@@ -658,54 +658,52 @@ $(function () {
 });
 
 function showAbout() {
-    if ($("#pageLogin").is(":visible")) {
-        window.open("https://technitium.com/aboutus.html", "_blank");
-    }
-    else {
-        $("#mainPanelTabListDashboard").removeClass("active");
-        $("#mainPanelTabPaneDashboard").removeClass("active");
+    if ($("#pageLogin").is(":visible"))
+        return;
 
-        $("#mainPanelTabListZones").removeClass("active");
-        $("#mainPanelTabPaneZones").removeClass("active");
+    $("#mainPanelTabListDashboard").removeClass("active");
+    $("#mainPanelTabPaneDashboard").removeClass("active");
 
-        $("#mainPanelTabListCachedZones").removeClass("active");
-        $("#mainPanelTabPaneCachedZones").removeClass("active");
+    $("#mainPanelTabListZones").removeClass("active");
+    $("#mainPanelTabPaneZones").removeClass("active");
 
-        $("#mainPanelTabListAllowedZones").removeClass("active");
-        $("#mainPanelTabPaneAllowedZones").removeClass("active");
+    $("#mainPanelTabListCachedZones").removeClass("active");
+    $("#mainPanelTabPaneCachedZones").removeClass("active");
 
-        $("#mainPanelTabListBlockedZones").removeClass("active");
-        $("#mainPanelTabPaneBlockedZones").removeClass("active");
+    $("#mainPanelTabListAllowedZones").removeClass("active");
+    $("#mainPanelTabPaneAllowedZones").removeClass("active");
 
-        $("#mainPanelTabListApps").removeClass("active");
-        $("#mainPanelTabPaneApps").removeClass("active");
+    $("#mainPanelTabListBlockedZones").removeClass("active");
+    $("#mainPanelTabPaneBlockedZones").removeClass("active");
 
-        $("#mainPanelTabListDnsClient").removeClass("active");
-        $("#mainPanelTabPaneDnsClient").removeClass("active");
+    $("#mainPanelTabListApps").removeClass("active");
+    $("#mainPanelTabPaneApps").removeClass("active");
 
-        $("#mainPanelTabListSettings").removeClass("active");
-        $("#mainPanelTabPaneSettings").removeClass("active");
+    $("#mainPanelTabListDnsClient").removeClass("active");
+    $("#mainPanelTabPaneDnsClient").removeClass("active");
 
-        $("#mainPanelTabListDhcp").removeClass("active");
-        $("#mainPanelTabPaneDhcp").removeClass("active");
+    $("#mainPanelTabListSettings").removeClass("active");
+    $("#mainPanelTabPaneSettings").removeClass("active");
 
-        $("#mainPanelTabListAdmin").removeClass("active");
-        $("#mainPanelTabPaneAdmin").removeClass("active");
+    $("#mainPanelTabListDhcp").removeClass("active");
+    $("#mainPanelTabPaneDhcp").removeClass("active");
 
-        $("#mainPanelTabListLogs").removeClass("active");
-        $("#mainPanelTabPaneLogs").removeClass("active");
+    $("#mainPanelTabListAdmin").removeClass("active");
+    $("#mainPanelTabPaneAdmin").removeClass("active");
 
-        $("#mainPanelTabListAbout").addClass("active");
-        $("#mainPanelTabPaneAbout").addClass("active");
+    $("#mainPanelTabListLogs").removeClass("active");
+    $("#mainPanelTabPaneLogs").removeClass("active");
 
-        setTimeout(function () {
-            window.scroll({
-                top: 0,
-                left: 0,
-                behavior: "smooth"
-            });
-        }, 500);
-    }
+    $("#mainPanelTabListAbout").addClass("active");
+    $("#mainPanelTabPaneAbout").addClass("active");
+
+    setTimeout(function () {
+        window.scroll({
+            top: 0,
+            left: 0,
+            behavior: "smooth"
+        });
+    }, 500);
 }
 
 function initUpdateNotificationMenu() {
@@ -1693,8 +1691,8 @@ function saveDnsSettings(objBtn) {
         else
             $("#txtNotifyAllowedNetworks").val(notifyAllowedNetworks.replace(/,/g, "\n") + "\n");
 
-        var dnsServerEnableCheckForUpdate = $("#chkDnsServerEnableCheckForUpdate").prop("checked");
-        var dnsAppsEnableAutomaticUpdate = $("#chkDnsAppsEnableAutomaticUpdate").prop("checked");
+        var dnsServerEnableCheckForUpdate = false;
+        var dnsAppsEnableAutomaticUpdate = false;
 
         formData += "&defaultRecordTtl=" + encodeURIComponent(defaultRecordTtl) + "&defaultNsRecordTtl=" + encodeURIComponent(defaultNsRecordTtl) + "&defaultSoaRecordTtl=" + encodeURIComponent(defaultSoaRecordTtl) + "&defaultResponsiblePerson=" + encodeURIComponent(defaultResponsiblePerson) + "&useSoaSerialDateScheme=" + useSoaSerialDateScheme + "&minSoaRefresh=" + encodeURIComponent(minSoaRefresh) + "&minSoaRetry=" + encodeURIComponent(minSoaRetry) + "&zoneTransferAllowedNetworks=" + encodeURIComponent(zoneTransferAllowedNetworks) + "&notifyAllowedNetworks=" + encodeURIComponent(notifyAllowedNetworks) + "&dnsServerEnableCheckForUpdate=" + dnsServerEnableCheckForUpdate + "&dnsAppsEnableAutomaticUpdate=" + dnsAppsEnableAutomaticUpdate;
     }
