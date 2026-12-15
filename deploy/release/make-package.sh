@@ -321,7 +321,7 @@ stage_readme() {
     cat >"$stage/$top/README.md" <<EOF
 # TrustForge $VERSION
 
-To install on Ubuntu 24.04 with systemd, from a machine with no source checkout:
+To install on Ubuntu 26.04 with systemd, from a machine with no source checkout:
 
     sha256sum -c $(pkg_name).sha256
     tar -xzf $(pkg_name)

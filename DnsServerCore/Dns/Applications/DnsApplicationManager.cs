@@ -39,8 +39,6 @@ namespace DnsServerCore.Dns.Applications
     {
         #region variables
 
-        readonly static Uri APP_STORE_URI = new Uri("https://go.technitium.com/?id=44");
-
         readonly DnsServer _dnsServer;
 
         readonly string _appsPath;
@@ -52,10 +50,6 @@ namespace DnsServerCore.Dns.Applications
         IReadOnlyList<IDnsRequestBlockingHandler> _dnsRequestBlockingHandlers = [];
         IReadOnlyList<IDnsQueryLogger> _dnsQueryLoggers = [];
         IReadOnlyList<IDnsPostProcessor> _dnsPostProcessors = [];
-
-        string _storeAppsJsonData;
-        DateTime _storeAppsJsonDataUpdatedOn;
-        const int STORE_APPS_JSON_DATA_CACHE_TIME_SECONDS = 900;
 
         Timer _appUpdateTimer;
         const int APP_UPDATE_TIMER_INITIAL_INTERVAL = 10000;
@@ -303,23 +297,11 @@ namespace DnsServerCore.Dns.Applications
             }
         }
 
-        internal async Task<string> GetStoreAppsJsonData()
+        internal Task<string> GetStoreAppsJsonData()
         {
-            if ((_storeAppsJsonData is null) || (DateTime.UtcNow > _storeAppsJsonDataUpdatedOn.AddSeconds(STORE_APPS_JSON_DATA_CACHE_TIME_SECONDS)))
-            {
-                HttpClientNetworkHandler handler = new HttpClientNetworkHandler();
-                handler.Proxy = _dnsServer.Proxy;
-                handler.NetworkType = HttpClientNetworkHandler.GetNetworkType(_dnsServer.IPv6Mode);
-                handler.DnsClient = _dnsServer;
-
-                using (HttpClient http = new HttpClient(handler))
-                {
-                    _storeAppsJsonData = await http.GetStringAsync(APP_STORE_URI);
-                    _storeAppsJsonDataUpdatedOn = DateTime.UtcNow;
-                }
-            }
-
-            return _storeAppsJsonData;
+            // TrustForge deployments must work without public internet access. Keep the API shape
+            // intact while exposing no remote app catalog or update feed.
+            return Task.FromResult("[]");
         }
 
         #endregion

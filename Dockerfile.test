@@ -1,7 +1,7 @@
 # Multi-stage Dockerfile for TrustForge bare-metal deployment verification
 # Build context is the parent directory containing TrustForge and TechnitiumLibrary.
 # Build stage: compile application
-# Test stage: verify deployment scripts in isolated Ubuntu 24.04 environment
+# Test stage: verify deployment scripts in isolated Ubuntu 26.04 environment
 
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
@@ -18,8 +18,8 @@ RUN dotnet publish TrustForge/TrustForge.Api/TrustForge.Api.csproj \
 	-o /app/publish \
 	--no-self-contained
 
-# Test stage: verify deployment in Ubuntu 24.04
-FROM ubuntu:24.04 AS test
+# Test stage: verify deployment in Ubuntu 26.04
+FROM ubuntu:26.04 AS test
 ENV DEBIAN_FRONTEND=noninteractive
 
 # Install minimal dependencies for testing

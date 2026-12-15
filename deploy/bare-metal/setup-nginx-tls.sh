@@ -227,7 +227,7 @@ EOF
 
 main() {
     tf_require_root
-    tf_require_ubuntu_2404
+    tf_require_ubuntu_2604
     [[ -n $API_DOMAIN ]] || tf_die "--api-domain is required"
 
     export DEBIAN_FRONTEND=noninteractive

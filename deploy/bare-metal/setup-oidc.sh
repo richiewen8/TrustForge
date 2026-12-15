@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installs a local Keycloak OIDC provider on Ubuntu 24.04 for standalone TrustForge deployments
+# Installs a local Keycloak OIDC provider on Ubuntu 26.04 LTS for standalone TrustForge deployments
 # without an existing enterprise OIDC server.
 set -euo pipefail
 
@@ -73,7 +73,7 @@ find_realm_template() {
 
 main() {
     tf_require_root
-    tf_require_ubuntu_2404
+    tf_require_ubuntu_2604
 
     if [[ -z $OIDC_DOMAIN && -z $OIDC_ISSUER_URL ]]; then
         OIDC_DOMAIN="id.trustforge.internal"
@@ -93,7 +93,7 @@ main() {
 
     export DEBIAN_FRONTEND=noninteractive
     apt-get -qq update
-    apt-get -qq -y --no-install-recommends install ca-certificates curl tar python3 openjdk-21-jre-headless openssl
+    apt-get -qq -y --no-install-recommends install ca-certificates curl tar python3 default-jre-headless openssl
 
     id -u "$KC_USER" >/dev/null 2>&1 ||
         useradd --system --user-group --home-dir "$KC_HOME" --shell /usr/sbin/nologin "$KC_USER"

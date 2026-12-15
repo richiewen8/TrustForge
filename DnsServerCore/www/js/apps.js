@@ -177,7 +177,7 @@ function showStoreAppsModal() {
             if (storeApps.length > 0)
                 $("#tableStoreAppsFooter").html("<tr><td colspan=\"3\"><b>Total Apps: " + storeApps.length + "</b></td></tr>");
             else
-                $("#tableStoreAppsFooter").html("<tr><td colspan=\"3\" align=\"center\">No Apps Found</td></tr>");
+                $("#tableStoreAppsFooter").html("<tr><td colspan=\"3\" align=\"center\">No app catalog is configured for this intranet deployment.</td></tr>");
 
             divStoreAppsLoader.hide();
             divStoreApps.show();

@@ -30,7 +30,7 @@ The root Dockerfile builds the required TechnitiumLibrary components and publish
 
 ## Linux bare-metal build
 
-The same three TechnitiumLibrary projects and the same `dotnet publish TrustForge/TrustForge.Api` command run directly on an Ubuntu 24.04 host: `deploy/bare-metal/install.sh` does it there, keeping the .NET SDK inside a throwaway directory that it deletes afterwards. The same installer also consumes a published release package with no checkout and no SDK on the host — see [`BAREMETAL.md`](BAREMETAL.md), "Install from a release package".
+The same three TechnitiumLibrary projects and the same `dotnet publish TrustForge/TrustForge.Api` command run directly on an Ubuntu 26.04 host: `deploy/bare-metal/install.sh` does it there, keeping the .NET SDK inside a throwaway directory that it deletes afterwards. The same installer also consumes a published release package with no checkout and no SDK on the host — see [`BAREMETAL.md`](BAREMETAL.md), "Install from a release package".
 
 ## Release packaging and CI
 

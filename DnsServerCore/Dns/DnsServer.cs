@@ -477,8 +477,8 @@ namespace DnsServerCore.Dns
                 if (!string.IsNullOrEmpty(serverDomain))
                     ServerDomain = serverDomain;
 
-                EnableCheckForUpdate = true;
-                _dnsApplicationManager.EnableAutomaticUpdate = true;
+                EnableCheckForUpdate = false;
+                _dnsApplicationManager.EnableAutomaticUpdate = false;
 
                 string strPreferIPv6 = Environment.GetEnvironmentVariable("DNS_SERVER_PREFER_IPV6");
                 if (!string.IsNullOrEmpty(strPreferIPv6))
@@ -506,7 +506,7 @@ namespace DnsServerCore.Dns
                 if (!string.IsNullOrEmpty(strRecursion))
                     Recursion = Enum.Parse<DnsServerRecursion>(strRecursion, true);
                 else
-                    Recursion = DnsServerRecursion.AllowOnlyForPrivateNetworks; //default for security reasons
+                    Recursion = DnsServerRecursion.Deny; //offline-first default: authoritative zones only
 
                 string strRecursionNetworkACL = Environment.GetEnvironmentVariable("DNS_SERVER_RECURSION_NETWORK_ACL");
                 if (!string.IsNullOrEmpty(strRecursionNetworkACL))

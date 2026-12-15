@@ -261,4 +261,4 @@ sudo bash init-oidc.sh \
 
 **改造完成日期**：2026-11-24  
 **支持版本**：TrustForge 0.1.0+  
-**目标平台**：Ubuntu 24.04 LTS / systemd / .NET 10
+**目标平台**：Ubuntu 26.04 LTS / systemd / .NET 10

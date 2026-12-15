@@ -1,4 +1,4 @@
-﻿/*
+/*
 Technitium DNS Server
 Copyright (C) 2026  Shreyas Zare (shreyas@technitium.com)
 
@@ -141,16 +141,16 @@ $(function () {
         switch (protocol) {
             case "Udp":
             case "Tcp":
-                $("#txtAddZoneForwarder").attr("placeholder", "8.8.8.8 or [2620:fe::10]")
+                $("#txtAddZoneForwarder").attr("placeholder", "10.0.0.53")
                 break;
 
             case "Tls":
             case "Quic":
-                $("#txtAddZoneForwarder").attr("placeholder", "dns.quad9.net (9.9.9.9:853)")
+                $("#txtAddZoneForwarder").attr("placeholder", "dns.internal (10.0.0.53:853)")
                 break;
 
             case "Https":
-                $("#txtAddZoneForwarder").attr("placeholder", "https://cloudflare-dns.com/dns-query (1.1.1.1)")
+                $("#txtAddZoneForwarder").attr("placeholder", "dns.internal (10.0.0.53)")
                 break;
         }
     });
@@ -2831,7 +2831,7 @@ function showAddZoneModal() {
     $("#rdAddZoneForwarderProtocolUdp").prop("checked", true);
     $("#chkAddZoneForwarderThisServer").prop("checked", false);
     $("#txtAddZoneForwarder").prop("disabled", false);
-    $("#txtAddZoneForwarder").attr("placeholder", "8.8.8.8 or [2620:fe::10]")
+    $("#txtAddZoneForwarder").attr("placeholder", "10.0.0.53")
     $("#txtAddZoneForwarder").val("");
     $("#chkAddZoneForwarderDnssecValidation").prop("checked", $("#chkDnssecValidation").prop("checked"));
     $("#rdAddZoneForwarderProxyTypeDefaultProxy").prop("checked", true);
@@ -2982,7 +2982,7 @@ function updateAddZoneFormForwarderThisServer() {
     if (useThisServer) {
         $("input[name=rdAddZoneForwarderProtocol]:radio").attr("disabled", true);
         $("#rdAddZoneForwarderProtocolUdp").prop("checked", true);
-        $("#txtAddZoneForwarder").attr("placeholder", "8.8.8.8 or [2620:fe::10]")
+        $("#txtAddZoneForwarder").attr("placeholder", "10.0.0.53")
 
         $("#txtAddZoneForwarder").prop("disabled", true);
         $("#txtAddZoneForwarder").val("this-server");
@@ -4453,7 +4453,7 @@ function clearAddEditRecordForm() {
     $("input[name=rdAddEditRecordDataForwarderProtocol]:radio").attr("disabled", false);
     $("#chkAddEditRecordDataForwarderThisServer").prop("checked", false);
     $('#txtAddEditRecordDataForwarder').prop("disabled", false);
-    $("#txtAddEditRecordDataForwarder").attr("placeholder", "8.8.8.8 or [2620:fe::10]")
+    $("#txtAddEditRecordDataForwarder").attr("placeholder", "10.0.0.53")
     $("#txtAddEditRecordDataForwarder").val("");
     $("#txtAddEditRecordDataForwarderPriority").val("");
     $("#chkAddEditRecordDataForwarderDnssecValidation").prop("checked", $("#chkDnssecValidation").prop("checked"));
@@ -5309,16 +5309,16 @@ function updateAddEditFormForwarderPlaceholder() {
     switch (protocol) {
         case "Udp":
         case "Tcp":
-            $("#txtAddEditRecordDataForwarder").attr("placeholder", "8.8.8.8 or [2620:fe::10]")
+            $("#txtAddEditRecordDataForwarder").attr("placeholder", "10.0.0.53")
             break;
 
         case "Tls":
         case "Quic":
-            $("#txtAddEditRecordDataForwarder").attr("placeholder", "dns.quad9.net (9.9.9.9:853)")
+            $("#txtAddEditRecordDataForwarder").attr("placeholder", "dns.internal (10.0.0.53:853)")
             break;
 
         case "Https":
-            $("#txtAddEditRecordDataForwarder").attr("placeholder", "https://cloudflare-dns.com/dns-query (1.1.1.1)")
+            $("#txtAddEditRecordDataForwarder").attr("placeholder", "dns.internal (10.0.0.53)")
             break;
     }
 }
@@ -5339,7 +5339,7 @@ function updateAddEditFormForwarderThisServer() {
     if (useThisServer) {
         $("input[name=rdAddEditRecordDataForwarderProtocol]:radio").attr("disabled", true);
         $("#rdAddEditRecordDataForwarderProtocolUdp").prop("checked", true);
-        $("#txtAddEditRecordDataForwarder").attr("placeholder", "8.8.8.8 or [2620:fe::10]")
+        $("#txtAddEditRecordDataForwarder").attr("placeholder", "10.0.0.53")
 
         $("#txtAddEditRecordDataForwarder").prop("disabled", true);
         $("#txtAddEditRecordDataForwarder").val("this-server");
