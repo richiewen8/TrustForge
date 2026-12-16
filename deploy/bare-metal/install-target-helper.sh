@@ -7,6 +7,7 @@ set -euo pipefail
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 SSH_USER="trustforge-deployer"
 LOCAL_MODE=0
+OFFLINE=0
 SECRET_NAME=""
 PUBKEY_FILE=""
 HELPER_SRC=""
@@ -26,6 +27,7 @@ with restricted sudoers, installs the TLS verification script, and prints the SS
 key fingerprint required when registering services in TrustForge.
 
 Options:
+  --offline                   Require installed dependencies and skip all package downloads
   --helper-path PATH          Path to trustforge-certctl executable source
   --ssh-user USER             SSH deployer account name (default: trustforge-deployer)
   --authorized-key-file PATH  Public key file to append to deployer authorized_keys
@@ -39,6 +41,7 @@ EOF
 
 while [[ $# -gt 0 ]]; do
     case $1 in
+        --offline) OFFLINE=1; shift ;;
         --helper-path) HELPER_SRC=${2:?--helper-path needs a path}; shift 2 ;;
         --ssh-user) SSH_USER=${2:?--ssh-user needs a user}; shift 2 ;;
         --authorized-key-file) PUBKEY_FILE=${2:?--authorized-key-file needs a path}; shift 2 ;;
@@ -77,7 +80,11 @@ main() {
     helper=$(find_helper)
 
     export DEBIAN_FRONTEND=noninteractive
-    if command -v apt-get >/dev/null 2>&1; then
+    if [[ $OFFLINE -eq 1 ]]; then
+        for dependency in python3 openssl ssh-keygen sudo visudo; do
+            command -v "$dependency" >/dev/null || die "missing offline dependency: $dependency"
+        done
+    elif command -v apt-get >/dev/null 2>&1; then
         apt-get -qq update
         apt-get -qq -y --no-install-recommends install python3 openssl openssh-server sudo
     fi

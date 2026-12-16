@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Offline overlay for the 88744731 all-in-one installation. No schema changes.
+# Offline console overlay for v0.1.1 all-in-one installations. No schema changes.
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 if [[ -f ../MANIFEST.json && -f ../app/TrustForge.dll ]]; then
@@ -22,15 +22,24 @@ app=/opt/trustforge/app
 env_file=/etc/trustforge/trustforge.env
 state=/var/lib/trustforge/install.json
 old=$(readlink -f "$app/current")
-[[ $old == "$app/0.1.1-8874473-"* && -f $old/TrustForge.dll ]] || tf_die "仅支持 88744731 的 v0.1.1 安装"
-grep -Fq '"packageGitSha": "88744731a530ea87b7aa1e27f8dde169fec64a57"' "$state" || tf_die "应用版本不符"
+[[ $old == "$app/"* && -f $old/TrustForge.dll ]] || tf_die "当前应用目录不符"
+grep -Fq '"packageVersion": "0.1.1"' "$state" || tf_die "仅支持 v0.1.1 安装包"
+if [[ $old == "$app/0.1.1-8874473-"* ]]; then
+    setup_users=1
+else
+    setup_users=0
+    curl -fsS --noproxy '*' --max-time 5 http://127.0.0.1:5000/console.js >/dev/null ||
+        tf_die "未检测到运行中的中文管理后台，停止升级"
+fi
 [[ -s /etc/trustforge/secrets/oidc-credentials.env ]] || tf_die "需要本机 Keycloak"
 stamp=$(date -u +%Y%m%d%H%M%S)
 new=$app/console-$stamp
 backup=$env_file.before-console-$stamp
 install -m 0600 "$env_file" "$backup"
-tf_log "正在配置本地用户权限"
-tf_setup_console_users 8280 "$env_file"
+if [[ $setup_users == 1 ]]; then
+    tf_log "正在配置本地用户权限"
+    tf_setup_console_users 8280 "$env_file"
+fi
 [[ ! -e $new ]] || tf_die "升级目录已存在"
 cp -a "$old" "$new"
 for file in TrustForge.dll TrustForge.Persistence.dll; do
@@ -44,7 +53,7 @@ activate() {
 ready() {
     curl -fsS --noproxy '*' --max-time 4 http://127.0.0.1:5000/health/ready &&
         curl -fsS --noproxy '*' --max-time 4 http://127.0.0.1:5000/ &&
-        curl -fsS --noproxy '*' --max-time 4 http://127.0.0.1:5000/console.js
+        curl -fsS --noproxy '*' --max-time 4 http://127.0.0.1:5000/console.js | grep -F 'admin/https-check'
 }
 tf_log "正在切换应用，API 和 DNS 将短暂重启"
 if ! activate "$new" || ! tf_wait_for "管理后台启动" 40 ready; then

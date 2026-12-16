@@ -6,7 +6,7 @@
 
 ## 已安装 v0.1.1 的服务器
 
-仅适用于 Ubuntu 26.04 一体化安装，原始发布提交为 `88744731`，本机已运行 PostgreSQL、TrustForge、Keycloak、step-ca 和 Nginx。保留原有 DNS 区域、证书、账号和 PostgreSQL 数据。升级不访问外网。选择没有正在部署的证书任务时执行，TrustForge 重启会短暂中断 API 与内置 DNS。
+适用于 Ubuntu 26.04 v0.1.1 一体化安装，包括已有中文后台及初始版本 `88744731`，本机已运行 PostgreSQL、TrustForge、Keycloak、step-ca 和 Nginx。保留原有 DNS 区域、证书、账号和 PostgreSQL 数据。升级不访问外网。选择没有正在部署的证书任务时执行，TrustForge 重启会短暂中断 API 与内置 DNS。
 
 将新版 Linux 安装包和对应校验文件上传到服务器家目录，在新目录解压。上次遇到 Keycloak 401 且未切换应用的主机也可使用此入口。
 
@@ -19,7 +19,7 @@ cd trustforge-update/trustforge-0.1.1-linux &&
 sudo bash deploy/upgrade-console.sh
 ```
 
-升级脚本使用现有 root 专用凭据在本机 Keycloak 中创建 `trustforge-users` 客户端，授权其管理用户、查询用户和读取领域角色。只有平台管理员能通过后台调用这些功能。若已修改 Keycloak 初始管理员密码，先同步更新 `/etc/trustforge/secrets/oidc-credentials.env` 中的管理员凭据。运行中的 TrustForge 使用单独的服务凭据文件 `/etc/trustforge/secrets/console-users`。不要把该文件或初始管理员密码发给其他人。
+已有中文后台时跳过账号初始化。仅初始版本升级时，脚本使用现有 root 专用凭据在本机 Keycloak 中创建 `trustforge-users` 客户端，授权其管理用户、查询用户和读取领域角色。只有平台管理员能通过后台调用这些功能。若已修改 Keycloak 初始管理员密码，先同步更新 `/etc/trustforge/secrets/oidc-credentials.env` 中的管理员凭据。运行中的 TrustForge 使用单独的服务凭据文件 `/etc/trustforge/secrets/console-users`。不要把该文件或初始管理员密码发给其他人。
 
 升级脚本切换应用后检查 API、网页和脚本资源。失败时恢复原环境文件和应用链接，Keycloak 中新增的客户端会保留。成功后如需手动回退，可执行
 
@@ -29,6 +29,39 @@ old=$(sudo cat "$(readlink -f current).previous")
 sudo ln -s "$old" .console-rollback && sudo mv -Tf .console-rollback current
 sudo systemctl restart trustforge
 ```
+
+## 平台管理员一键接入
+
+通过 HTTPS 登录，进入 **服务器管理 → 一键接入**。适用于 Ubuntu systemd 裸机。需要 Python 3、OpenSSL、OpenSSH Server、sudo 和 systemd-resolved，离线安装助手不访问软件源。
+
+1. 在目标机运行 `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`，核对并复制 SHA256 指纹。输入服务名、目标内网 IPv4、端口和可 sudo 的 SSH 账号与密码。sudo 密码相同时留空。密码仅用于本次连接。
+2. 选择目标机可达的主机端 DNS 地址，填写已授权区域内的完整域名。目标机应单独运行 Apache2 或 Nginx，已配置唯一同名 ServerName 或 server_name。支持常规 80 站点及直接声明证书和私钥的 443 站点。共享别名、通配默认站点、复杂 include、双服务并存和应用自身可信域名需人工核对。
+3. 在主机端运行 `sudo openssl x509 -in /etc/trustforge/secrets/root_ca.crt -noout -fingerprint -sha256`，通过可信渠道与页面指纹比对，不符时停止。提交一键接入即确认将该根 CA 安装到目标机系统信任库。后台和子机分别校验 SHA-256，已信任相同根证书时跳过写入，同名证书不同则停止。只发送公开根证书。
+4. 选择双向验证对端和两端的检查路径，默认对端为主机 api.<授权区域>，需解析至本机。提交后自动识别服务，检查或新增 A 记录，生成专用密钥，配置目标机 DNS，校验并安装根 CA，安装部署助手与服务 JSON，并提交内网 DNS-01 签发。首次激活时才切换站点证书路径、测试配置、重载并验证 SNI。在“签发任务”查看最终结果，确认自动续期提前量小于证书寿命。
+5. 目标机原站点备份位于 `/etc/trustforge/web/<服务 ID>/original`。部署身份保存在主机端 `/var/lib/trustforge/enrollment/`，备份时加密保护。证书私钥留在目标机。后续步骤失败不会清除已创建的记录。安装中断可用原参数重试，已失败的签发任务需在“证书管理”重新申请。
+
+## 双向 HTTPS 验证
+
+正式签发成功后由后台执行，关闭浏览器不影响验证。结果保存在主机 `/var/lib/trustforge/enrollment/checks/`，可在“服务器管理”和“签发任务”分别查看两个方向的结果及检查时间。对端必须能解析新站点，并信任同一根 CA。不会自动修改对端的信任库。检查失败不撤销已生效的证书。
+
+已部署的 Nextcloud 与 Office 直接使用 **服务器管理 → 双向验证**，无需重新签发。选择接入机 Nextcloud，路径 `/status.php`；对端 Office，路径 `/healthcheck`。检查器用各自部署身份分别请求对端，验证系统解析、登记 IP、根 CA 指纹、TLS 证书链、域名和 HTTP 响应。Office 应返回 true，Nextcloud 应已安装且不在维护或升级状态。通用首页允许 2xx/3xx，不跟随重定向。此检查不代替实际文件编辑回写测试。
+
+## 已接入服务器修复 DNS
+
+例如 10.0.0.13 访问 Office 报 curl (6)，在 DNS 管理确认 office 有唯一启用的 A 记录 10.0.0.12。进入 **服务器管理 → 配置内网 DNS**，目标填 10.0.0.13，主机端 DNS 选 10.0.0.11，验证域名填 office.trustforge.internal。填写 **13 的** SSH 账号和指纹。不会重新登记或签发证书。反向访问可在 12 上验证 nextcloud.trustforge.internal。
+
+目标需能连接主机端 UDP/TCP 53。写入 `/etc/systemd/resolved.conf.d/90-trustforge-<区域>.conf`，设置 `Domains=~<区域>`，保留网卡 DNS 配置。重启 resolved 后核对解析，失败则恢复本次变更。若 resolv.conf 指向 systemd 上游列表，则改指向存根，原链接保存在 `/etc/trustforge/backup/resolv-link`。不强制替换静态或其他管理器控制的 resolv.conf。
+
+也可以将新版安装包中的 `deploy/bare-metal/enroll-server.py` 复制到 13 的家目录，在 13 上运行
+
+```bash
+sudo python3 -I ~/enroll-server.py --dns 10.0.0.11 --zone trustforge.internal \
+  --domain office.trustforge.internal --expected 10.0.0.12
+getent ahostsv4 office.trustforge.internal
+curl -fsS https://office.trustforge.internal/healthcheck
+```
+
+若解析成功后出现 curl (60)，检查目标机根证书信任及 Office 证书链。
 
 ## 登录与日常使用
 

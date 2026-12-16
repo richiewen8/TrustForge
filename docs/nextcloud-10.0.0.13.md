@@ -451,6 +451,43 @@ sudo -u www-data php occ config:system:set overwrite.cli.url --value=https://nex
 
 确认旧入口完成登录验证后，才可按需停用新站点并重载。不要直接覆盖整个 config.php，保留其他业务变更和证书版本。
 
+### 8.3　子服务器双向 HTTPS 验证
+
+13 访问 Office 最初出现 `curl (6)`，修复 DNS 后已解析到 10.0.0.12，随后出现 `curl (60) unable to get local issuer certificate`。11 使用指定的 TrustForge 根证书访问 Office 返回 true。现场已向 12 和 13 复制公开根证书，但第一次只在 11 执行了系统信任库更新。需要在每台发起 HTTPS 请求的机器上分别建立信任。
+
+在 11 通过可信终端获取根证书 SHA-256 指纹。只复制公开证书，不复制私钥。
+
+```bash
+sudo install -m 0644 /etc/trustforge/secrets/root_ca.crt ~/trustforge-root-ca.crt
+openssl x509 -in ~/trustforge-root-ca.crt -noout -subject -fingerprint -sha256
+for ip in 10.0.0.12 10.0.0.13; do
+  scp ~/trustforge-root-ca.crt "venti@$ip:~/"
+done
+```
+
+在 **12 和 13 各自** 执行。先核对下方命令输出与 11 的指纹完全一致，若不一致立即停止。通过后台安装过同一根证书的主机可直接验证，避免重复导入。
+
+```bash
+openssl x509 -in ~/trustforge-root-ca.crt -noout -subject -fingerprint -sha256
+```
+
+```bash
+sudo install -m 0644 ~/trustforge-root-ca.crt /usr/local/share/ca-certificates/trustforge-root-ca.crt &&
+sudo update-ca-certificates &&
+openssl verify -CAfile /etc/ssl/certs/ca-certificates.crt ~/trustforge-root-ca.crt
+```
+
+回到 **11**，通过 SSH 让两台子服务器各自使用系统默认信任库发起请求。不要添加 `-k` 或指定单独的 CA 文件。
+
+```bash
+ssh venti@10.0.0.13 'curl -fsS https://office.trustforge.internal/healthcheck'
+echo
+ssh venti@10.0.0.12 'curl -fsS https://nextcloud.trustforge.internal/status.php'
+echo
+```
+
+这两项检查覆盖域名解析、TLS 和 HTTP 健康接口。应用内另需用实际账号打开、编辑并保存文档，关闭后重新打开确认修改已回写。
+
 ## 9　现场验收记录
 
 | 项目 | 验收证据 | 结果 |
@@ -459,6 +496,9 @@ sudo -u www-data php occ config:system:set overwrite.cli.url --value=https://nex
 | 服务登记与同步 | 13 上的 /etc/trustforge/services/f0512a02570d4d418ed18f1622992909.json，SNI 匹配 | 已通过 |
 | 正式签发 | 管理员确认签发成功，未提供任务 ID、序列号和到期时间 | 已完成 |
 | 正式切换 | 管理员确认 finish 成功，脚本校验正式版本、证书链与 status.php | 已完成 |
+| 子服务器根证书 | 12 与 13 均核对指纹并安装，openssl verify 均返回 OK | 已通过 |
+| Nextcloud → Office | 13 使用默认信任库访问 /healthcheck，返回 true | 已通过 |
+| Office → Nextcloud | 12 访问 /status.php，版本 35.0.4，已安装、无维护、无需数据库升级 | 已通过 |
 | 业务与离线运行 | 浏览器登录、上传下载、WebDAV、Office 回写及旧任务清理 | 待现场核验 |
 | 自动续期 | 首次自动任务 ID、新序列号、到期时间 | 待观察 |
 

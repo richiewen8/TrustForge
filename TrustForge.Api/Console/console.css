@@ -80,6 +80,8 @@ td .link{padding-inline:5px}
 .notice{background:#fff5de;color:#8e520a;border-radius:8px;padding:14px;margin-bottom:20px}
 dialog{border:none;border-radius:15px;width:min(590px,95%);padding:26px;color:inherit;max-height:90dvh}
 dialog::backdrop{background:#0d24375e;backdrop-filter:blur(3px)}
+#actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+dialog code.wrap{display:block;overflow-wrap:anywhere;user-select:all;padding:10px;background:#edf5f5;border-radius:6px}
 #close{font-size:22px;border:0;padding:0 9px}
 .grid{grid-template-columns:1fr 1fr;gap:0 14px}
 .grid label{margin:8px 0;min-width:0}

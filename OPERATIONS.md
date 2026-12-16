@@ -2,6 +2,15 @@
 
 **中文案例**　[第 8 节 · Nextcloud 接入内网 HTTPS](#nextcloud-https) 记录了 Ubuntu 26.04 上 Apache 的证书部署、故障处理及续期验收。
 
+## 中文后台通用接入（v0.1.1 更新）
+
+平台管理员通过 HTTPS 进入 **服务器管理 → 一键接入**。详细步骤见[中文后台说明](deploy/CONSOLE.md)（安装包内为 `docs/CONSOLE.md`）。下文第 8 节保留历史现场脚本，已接入的主机无需重跑。
+
+1. 确认目标 SSH ED25519 指纹、主机根 CA 的 SHA-256 指纹、目标站点域名及 DNS 可达地址。目标机需能访问主机 UDP/TCP 53，两端应允许所选站点 HTTPS 443。
+2. 选择接入机与对端的检查路径。提交后自动处理内网 DNS、根 CA 信任、助手、配置同步和证书签发。系统信任库会影响该机其他应用，指纹不符时停止。
+3. 签发后查看双向验证。现有两台服务器可直接选择 **双向验证**，Nextcloud 使用 `/status.php`，Office 使用 `/healthcheck`。每个方向独立验收。若 DNS 失败或缺少根 CA，在发起请求的那台主机使用 **配置内网 DNS**，核对目标 A 记录并选择安装根 CA 后重测。
+4. 备份 `/var/lib/trustforge/enrollment/` 时加密并限制权限，其中包含部署密钥、对端选择及检查结果。远端原始站点文件保存在 `/etc/trustforge/web/<服务 ID>/original`。切回旧后台前先停用新增接入任务并核对部署状态。
+
 This manual is for operators who run TrustForge in production: where durable state lives,
 how to back it up and restore it, how to rotate keys, how to upgrade the schema, and how to
 monitor the system. The backup/restore procedure here is rehearsed end to end by the

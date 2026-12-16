@@ -27,6 +27,9 @@ internal static class ConsoleEndpoints
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
         services.AddScoped<ConsoleIdentity>();
         services.AddScoped<TechnitiumDnsChallengeProvider>();
+        services.AddScoped<ServerEnrollment>();
+        services.AddScoped<EnrollmentChecks>();
+        services.AddHostedService<EnrollmentMonitor>();
     }
 
     internal static void MapConsole(this WebApplication app, RouteGroupBuilder api)
@@ -53,11 +56,14 @@ internal static class ConsoleEndpoints
         }).AllowAnonymous().RequireRateLimiting("console-login");
 
         api.MapGet("/console", async (ClaimsPrincipal user, ConsoleStore store, IOptions<TechnitiumDnsOptions> dns,
-            IConfiguration config, CancellationToken ct) => Results.Ok(new {
+            IConfiguration config, EnrollmentChecks checks, CancellationToken ct) => Results.Ok(new {
                 subject = user.FindFirstValue("sub"),
                 name = user.FindFirstValue("preferred_username"),
                 roles = user.FindAll("role").Select(c => c.Value),
                 zones = dns.Value.AllowedZones.Where(z => !string.IsNullOrWhiteSpace(z)),
+                dnsServers = ServerEnrollment.LocalAddresses(),
+                caFingerprint = user.IsInRole("PlatformAdmin") ? checks.CurrentPin() : null,
+                checks = user.IsInRole("PlatformAdmin") ? EnrollmentChecks.Reports().ToArray() : [],
                 worker = config.GetValue<bool>("CertificateJobs:Worker:Enabled"),
                 inventory = await store.InventoryAsync(ct)
             })).RequireAuthorization("CertificateReader");
@@ -102,6 +108,20 @@ internal static class ConsoleEndpoints
             {
                 return Results.Problem("内网服务请求失败，请检查本地 DNS、身份服务及其授权。", statusCode: 502);
             }
+        });
+        admin.MapPost("/enroll", (EnrollmentRequest request, ClaimsPrincipal user, ServerEnrollment enrollment,
+            CancellationToken ct) => enrollment.RunAsync(request, user, ct));
+        admin.MapPost("/https-check", async (CheckPair pair, EnrollmentChecks checks, CancellationToken ct) =>
+        {
+            try
+            {
+                if (EnrollmentChecks.Reports().Any(r => r.Pair.ServiceId == pair.ServiceId && r.CheckedAt is null))
+                    return Results.Conflict(new { error = "该服务正在等待自动验证，请稍后再试" });
+                var report = await checks.VerifyAsync(pair, null, ct);
+                EnrollmentChecks.Store(report);
+                return Results.Ok(report);
+            }
+            catch (InvalidOperationException e) { return Results.BadRequest(new { error = e.Message }); }
         });
         admin.MapGet("/dns", (string zone, TechnitiumDnsChallengeProvider dns, CancellationToken ct) =>
             dns.ConsoleRecordsAsync(zone, null, ct));

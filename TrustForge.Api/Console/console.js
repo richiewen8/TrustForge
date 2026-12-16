@@ -90,7 +90,8 @@ async function load(){
    const list=await api('admin/users?offset='+offset+'&search='+encodeURIComponent(query));if(id!==epoch)return;users=list;
   }
   render();
-  if(['home','jobs','cert'].includes(page)&&jobs.some(j=>!j.finishedAt))
+  if((['home','jobs','cert'].includes(page)&&jobs.some(j=>!j.finishedAt))||
+     (['server','jobs'].includes(page)&&m.checks?.some(r=>!r.checkedAt)))
    poll=setTimeout(()=>{if(!$('dialog').open)load().catch(e=>toast(e.message))},4500);
  }catch(e){if(id===epoch)$('#content').textContent=e.message;throw e}
 }
@@ -122,8 +123,18 @@ function render(){
   '<small>'+esc(j.failureStage)+' '+esc(j.failureSummary)+'</small>',esc(j.id))),page==='home'?btn('go','全部任务 →','jobs'):search);
  if(page==='renew')html+=table('续期策略','服务|服务状态|自动续期|提前时间|操作',services.map(s=>row(nameOf(s),s.enabled?'运行中':'已停用',tag(s.renewalEnabled?'已开启':'已关闭',s.renewalEnabled?'good':''),minutes(s)+' 分钟',operator?btn('settings','调整策略',s.id):'只读')),search);
  if(page==='server'){
-  actions.innerHTML=operator?btn('create','＋ 登记服务','','primary'):'';
+  actions.innerHTML=(admin?btn('dnsSetup','配置内网 DNS')+btn('httpsCheck','双向验证')+btn('enroll','＋ 一键接入','','primary'):'')+
+    (operator?btn('create','手动登记'):'');
   html+=table('部署目标','服务 / 域名|SSH 地址|负责人 / 环境|状态|操作',services.map(s=>row(nameOf(s),esc(s.host)+':'+s.port,esc(s.owner)+'<small>'+esc(s.environment)+'</small>',tag(s.enabled?'已启用':'已停用',s.enabled?'good':''),btn('config','部署配置',s.id)+(operator?btn('connect','检查连接',s.id)+btn('settings','设置',s.id):''))),search);
+ }
+ if(admin&&['jobs','server'].includes(page)&&model.checks?.length){
+  const label=id=>id?services.find(s=>s.id===id)?.name||id:'主机 API';
+  const result=(from,to,path,value)=>esc(label(from))+' → '+esc(label(to))+'<small>'+esc(path)+'</small>'+
+    tag(value,value.startsWith('OK ')?'good':value==='等待签发'?'warn':'bad');
+  html+=table('双向 HTTPS 验证','接入机访问对端|对端访问接入机|检查时间|操作',model.checks.map(r=>row(
+    result(r.pair.serviceId,r.pair.peerId,r.pair.peerPath,r.forward),
+    result(r.pair.peerId,r.pair.serviceId,r.pair.path,r.reverse),
+    r.checkedAt?date(r.checkedAt):'签发后自动验证',r.checkedAt?btn('httpsCheck','重新验证',r.pair.serviceId):'')));
  }
  if(page==='dns'){
   actions.innerHTML=zone?btn('add','＋ 新增记录','','primary'):'';
@@ -163,6 +174,69 @@ function modal(title,html,submit,run){
  dialog.showModal();
 }
 $('#cancel').onclick=$('#close').onclick=()=>$('dialog').close();
+const healthPaths={'/':'站点首页 /','/healthcheck':'Office /healthcheck','/status.php':'Nextcloud /status.php','/health/ready':'TrustForge /health/ready'};
+function peerFields(pair={}){
+ const peers=services.filter(s=>s.enabled&&s.sans.length===1&&model.zones.some(z=>s.sans[0].endsWith('.'+z))&&
+  /^(10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.)/.test(s.host)&&!model.dnsServers.includes(s.host));
+ const choices=Object.fromEntries(peers.map(s=>[s.id,s.name+' · '+s.sans[0]]));
+ return (pair.serviceId?select('serviceId','接入机',choices,pair.serviceId)+select('dns','主机 API 地址',Object.fromEntries(model.dnsServers.map(ip=>[ip,ip])),pair.dns):'')+
+  select('path','接入机检查路径',healthPaths,pair.path||'/')+
+  select('peerId','双向验证对端',{local:'主机 API',...choices},pair.peerId||'local')+
+  select('peerPath','对端检查路径',healthPaths,pair.peerPath||'/health/ready');
+}
+function wirePeer(){
+ const form=$('#edit').elements;
+ form.peerId.onchange=()=>{form.peerPath.value=form.peerId.value==='local'?'/health/ready':'/'};
+}
+function verifyForm(id){
+ const pair=model.checks.find(r=>r.pair.serviceId===id)?.pair||{serviceId:id||'choose'};
+ modal('双向 HTTPS 验证','<p>两端分别验证 DNS、系统根 CA、证书域名和 HTTP 响应。不会修改证书或站点。</p><div class="grid">'+peerFields(pair)+'</div>','开始验证',async d=>{
+  if(!d.serviceId||d.serviceId===d.peerId)throw Error('请选择两台不同的服务器');
+  const r=await api('admin/https-check','POST',{...d,peerId:d.peerId==='local'?null:d.peerId});
+  return '正向 '+r.forward+' · 反向 '+r.reverse;
+ });
+ wirePeer();
+}
+function enrollForm(dnsOnly){
+ if(location.protocol!=='https:'&&!['localhost','127.0.0.1'].includes(location.hostname))
+  return toast('请使用 HTTPS 打开管理后台，以保护 SSH 登录凭据');
+ if(!model.dnsServers?.length||!model.zones.length)return toast('未检测到主机内网 IP 或 DNS 授权区域');
+ if(!dnsOnly&&!model.worker)return toast('请先启用证书任务处理器');
+ const zones=model.zones.map(esc).join('、');
+ const tip=dnsOnly?'修复子服务器的内网解析和根 CA 信任，不重新签发站点证书。验证域名填需要访问的另一台服务器的完整域名。':
+  '自动识别 Apache 或 Nginx，创建或核对 A 记录，配置目标机 DNS，安装助手并申请证书。请确保已有独立的同名站点。正式证书就绪后才切换站点配置。';
+ const fingerprint=field('fingerprint','目标机 ED25519 主机指纹','','text','required placeholder="SHA256:…" pattern="SHA256:[A-Za-z0-9+\\/]{43}"');
+ const html='<p>'+tip+'</p><div class="grid">'+
+   (dnsOnly?'':field('name','服务名称','','text','required maxlength="128"'))+
+   field('host','目标服务器内网 IPv4')+field('port','SSH 端口',22,'number','required min="1" max="65535"')+
+   select('dns','主机端 DNS',Object.fromEntries(model.dnsServers.map(ip=>[ip,ip])),model.dnsServers[0])+
+   field('domain',dnsOnly?'验证域名':'站点完整域名','','text','required placeholder="例如 app.'+esc(model.zones[0])+'"')+
+   field('username','SSH 用户（可 sudo）','','text','required autocomplete="off"')+
+   field('password','SSH 密码','','password','required autocomplete="new-password"')+
+   field('sudoPassword','sudo 密码（默认同 SSH）','','password','autocomplete="new-password"')+
+   (dnsOnly?select('trustCa','目标机系统信任库',{'no':'保持现状','yes':'校验并安装本机根 CA'},'yes'):peerFields())+
+   '</div>'+fingerprint+'<small>在目标机执行 ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub，复制 SHA256 部分。</small>'+
+   '<p>主机根 CA · SHA-256</p><code class="wrap">'+esc(model.caFingerprint?.match(/../g).join(':')||'根证书不可用')+'</code>'+
+   '<p>请与主机控制台的指纹比对。提交即确认信任该根 CA，将写入目标系统信任库。'+(dnsOnly?'选择保持现状可跳过安装。':'签发后自动执行双向 HTTPS 验证。')+'</p>'+
+   '<p>授权区域　'+zones+'。仅使用本次提供的密码完成接入，不保存密码。DNS 使用 systemd-resolved。</p>';
+ modal(dnsOnly?'配置内网 DNS':'一键接入服务器',html,dnsOnly?'配置并验证':'接入并申请证书',async d=>{
+   const save=$('#save'),label=save.textContent;
+   save.textContent=dnsOnly?'正在验证…':'正在接入…';
+   try{
+    const trustCa=!dnsOnly||d.trustCa==='yes';
+    if(trustCa&&!model.caFingerprint)throw Error('无法读取主机根 CA，请先检查 CA 配置');
+    const r=await api('admin/enroll','POST',{...d,port:+d.port,dnsOnly,trustCa,caFingerprint:model.caFingerprint,
+     peerId:d.peerId==='local'?null:d.peerId,fingerprint:d.fingerprint.trim()});
+    if(dnsOnly)return '目标机解析成功　'+r.domain+' → '+r.expected+(trustCa?' · 根 CA 已验证':'');
+    page='jobs';query='';
+    return r.web+' 已接入，签发任务　'+(states[r.state]||r.state);
+   }finally{
+    save.textContent=label;
+    $('#fields').querySelectorAll('input[type=password]').forEach(x=>x.value='');
+   }
+ });
+ if(!dnsOnly)wirePeer();
+}
 function serviceForm(){
  const fields=[['name','服务名称'],['host','主机名或 IP'],['port','SSH 端口',22,'number'],['owner','负责人'],['environment','环境','production'],['sans','域名（逗号分隔）'],['hostKeyFingerprint','SSH 主机指纹（SHA256）'],['sshCredentialRef','SSH 凭据引用','secret://file//etc/trustforge/secrets/'],['base','部署路径（指向 current）','/etc/nginx/trustforge/site/current'],['reloadActionId','重载动作','nginx-reload'],['healthCheckId','健康检查','tls-health-443'],['fileOwner','私钥属主','root'],['fileGroup','私钥属组','root']];
  modal('登记服务','<p>先在目标主机安装部署助手。登记后下载部署配置，放入目标主机再检查连接。</p><div class="grid">'+fields.map(f=>field(...f)).join('')+'</div>','登记服务',async d=>{
@@ -179,6 +253,8 @@ async function act(a,id){
  const path='services/'+id;
  if(a==='go'){page=id;$('aside').classList.remove('open');window.scrollTo(0,0);return load()}
  if(a==='create')return serviceForm();
+ if(a==='httpsCheck')return verifyForm(id);
+ if(a==='enroll'||a==='dnsSetup')return enrollForm(a==='dnsSetup');
  if(a==='connect'){
   toast('正在连接目标服务器…');const r=await api(path+'/connection-test','POST');
   return toast(r.success?'SSH 和部署配置检查通过':r.error||'连接失败');

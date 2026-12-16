@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 namespace TrustForge.Api;
 
 internal sealed record ConsoleRecord(string Zone, string Name, string Type, string Value, int Ttl, string Action, string? Previous);
+internal sealed record ZoneEntry(string Name, string Type, string? Value, uint Ttl, bool Locked);
 
 public sealed partial class TechnitiumDnsChallengeProvider
 {
@@ -19,15 +20,15 @@ public sealed partial class TechnitiumDnsChallengeProvider
             using var request = CreateApiRequest(uri, token, "/api/zones/records/get", form);
             using var response = await httpClientFactory.CreateClient("TechnitiumDns").SendAsync(request, ct);
             using var doc = await EnsureApiSuccessAsync(response, ct);
-            var items = new List<object>();
+            var items = new List<ZoneEntry>();
             foreach (var r in doc.RootElement.GetProperty("response").GetProperty("records").EnumerateArray())
             {
                 var type = r.GetProperty("type").GetString();
                 string? key = type switch { "A" or "AAAA" => "ipAddress", "TXT" => "text", "CNAME" => "cname", _ => null };
                 if (key is null || !r.GetProperty("rData").TryGetProperty(key, out var value)) continue;
                 var name = r.GetProperty("name").GetString() ?? "";
-                items.Add(new { name, type, value = value.GetString(), ttl = r.GetProperty("ttl").GetUInt32(),
-                    locked = Protected(name, zone) || r.TryGetProperty("disabled", out var disabled) && disabled.GetBoolean() });
+                items.Add(new ZoneEntry(name, type!, value.GetString(), r.GetProperty("ttl").GetUInt32(),
+                    Protected(name, zone) || r.TryGetProperty("disabled", out var disabled) && disabled.GetBoolean()));
             }
             return Results.Ok(items);
         }
@@ -64,6 +65,21 @@ public sealed partial class TechnitiumDnsChallengeProvider
         using var payload = await result.Content.ReadFromJsonAsync<JsonDocument>(ct);
         return result.IsSuccessStatusCode && payload?.RootElement.GetProperty("status").GetString() == "ok"
             ? Results.NoContent() : Results.BadRequest(new { error = "DNS 拒绝变更，请检查记录值、重复记录和区域授权" });
+    }
+
+    internal async Task<string?> EnrollmentAddressAsync(string zone, string name, string? create, CancellationToken ct)
+    {
+        if (await ConsoleRecordsAsync(zone, null, ct) is not IValueHttpResult { Value: List<ZoneEntry> entries })
+            return null;
+        var records = entries.Where(r => r.Name.TrimEnd('.').Equals(name, StringComparison.OrdinalIgnoreCase)
+            && r.Type is "A" or "CNAME").ToArray();
+        if (records.Length == 1 && records[0].Type == "A" && !records[0].Locked)
+            return records[0].Value;
+        if (records.Length == 0 && create is not null &&
+            await ConsoleRecordsAsync(zone, new(zone, name, "A", create, 300, "add", null), ct)
+                is IStatusCodeHttpResult { StatusCode: 204 })
+            return create;
+        return null;
     }
 
     private static bool Protected(string owner, string zone) =>

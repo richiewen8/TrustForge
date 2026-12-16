@@ -71,7 +71,7 @@ public sealed class SshLinuxCertificateDeployer(ISecretResolver secrets) : ILinu
         _ = await InvokeAsync<HelperResponse>(client, new("prune", service.Id, RetainedReleases: retainedReleases), cancellationToken);
     }
 
-    private async Task<SshClient> ConnectAsync(ManagedService service, CancellationToken cancellationToken)
+    internal async Task<SshClient> ConnectAsync(ManagedService service, CancellationToken cancellationToken)
     {
         SshCredential credential = JsonSerializer.Deserialize<SshCredential>(
             await secrets.ResolveAsync(service.SshCredentialRef, cancellationToken), JsonOptions)
