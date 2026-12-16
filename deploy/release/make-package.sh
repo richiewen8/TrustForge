@@ -268,6 +268,8 @@ which it resolves relative to the package root."
     # as in the index means a published release is installable even if the index regresses.
     chmod 0755 "$stage/$top/deploy/bare-metal/install.sh"
     install -m 0755 "$REPO_ROOT/deploy/upgrade-console.sh" "$stage/$top/deploy/upgrade-console.sh"
+    install -m 0755 "$REPO_ROOT/deploy/bare-metal/enroll-server.py" "$stage/$top/deploy/bare-metal/enroll-server.py"
+    install -m 0755 "$REPO_ROOT/deploy/bare-metal/https-check.py" "$stage/$top/deploy/bare-metal/https-check.py"
     chmod 0644 "$stage/$top/deploy/bare-metal/trustforge.service"
     chmod 0644 "$stage/$top/deploy/bare-metal/trustforge.env.example"
 
@@ -318,7 +320,7 @@ which it resolves relative to the package root."
         chmod 0644 "$stage/$top/docs/$f"
     done
     # OPERATIONS.md moves into docs/ in the Linux archive.
-    sed -i 's|(docs/nextcloud-|(nextcloud-|g' "$stage/$top/docs/OPERATIONS.md"
+    sed -i 's|(docs/nextcloud-|(nextcloud-|g; s|(deploy/CONSOLE.md)|(CONSOLE.md)|g' "$stage/$top/docs/OPERATIONS.md"
     log "staged app/, deploy/bare-metal/, remote-helper/ and docs/ under $top/"
 }
 

@@ -3,6 +3,7 @@
 ###############################################################################
 * text=auto
 *.sh text eol=lf
+*.py text eol=lf
 supervisor.conf text eol=lf
 systemd.service text eol=lf
 # systemd unit files and EnvironmentFile sources are consumed on Linux; a checkout-side CRLF

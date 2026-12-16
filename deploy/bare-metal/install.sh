@@ -1272,7 +1272,7 @@ stage_support_files() {
 
     local f
     for f in install.sh common.sh setup-step-ca.sh setup-oidc.sh setup-acme-dns.sh \
-             install-target-helper.sh setup-nginx-tls.sh; do
+             install-target-helper.sh setup-nginx-tls.sh enroll-server.py https-check.py; do
         if [[ -f $DEPLOY_DIR/$f ]]; then
             install -m 0755 -o root -g root "$DEPLOY_DIR/$f" "$APP_ROOT/deploy/bare-metal/$f"
         fi
@@ -1319,7 +1319,7 @@ stage_support_files() {
         install -m 0755 -o root -g root "$root/docs/nextcloud-13.sh" "$APP_ROOT/docs/nextcloud-13.sh"
     fi
     if [[ $doc_src == "$root" && -f $APP_ROOT/docs/OPERATIONS.md ]]; then
-        sed -i 's|(docs/nextcloud-|(nextcloud-|g' "$APP_ROOT/docs/OPERATIONS.md"
+        sed -i 's|(docs/nextcloud-|(nextcloud-|g; s|(deploy/CONSOLE.md)|(CONSOLE.md)|g' "$APP_ROOT/docs/OPERATIONS.md"
     fi
     if [[ -f $APP_ROOT/docs/BAREMETAL.md ]]; then
         ln -sfn "$APP_ROOT/docs/BAREMETAL.md" "$APP_ROOT/BAREMETAL.md"

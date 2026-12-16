@@ -15,6 +15,9 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Console/*.html;Console/*.css;Console/*.js" />
+    <EmbeddedResource Include="../deploy/bare-metal/enroll-server.py;../deploy/bare-metal/https-check.py;../deploy/bare-metal/install-target-helper.sh;../remote-helper/trustforge-certctl">
+      <LogicalName>Enrollment.%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
     <PackageReference Include="SSH.NET" Version="2026.0.0" />
     <ProjectReference Include="..\DnsServerCore\DnsServerCore.csproj" />
     <ProjectReference Include="..\TrustForge.Core\TrustForge.Core.csproj" />

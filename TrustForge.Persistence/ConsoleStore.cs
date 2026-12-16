@@ -5,6 +5,14 @@ namespace TrustForge.Persistence;
 
 public sealed class ConsoleStore(IDbContextFactory<TrustForgeDbContext> factory)
 {
+    public async Task<TrustForge.Core.ManagedServices.ManagedService[]> FindDomainAsync(string domain, CancellationToken ct)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var matches = await db.ManagedServices.AsNoTracking()
+            .Where(s => s.Sans.Any(name => name.ToLower() == domain)).Take(2).ToListAsync(ct);
+        return matches.Select(PostgresManagedServiceStore.ToDomain).ToArray();
+    }
+
     public async Task<object> InventoryAsync(CancellationToken ct)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
