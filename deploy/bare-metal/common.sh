@@ -107,6 +107,101 @@ print(value if not isinstance(value, (dict, list)) else json.dumps(value))
 ' "$1"
 }
 
+# Keep the bootstrap admin password outside the application service account.
+tf_setup_console_users() {
+    python3 - "$1" <<'PY'
+from pathlib import Path
+import json, os, grp, sys, tempfile, urllib.request, urllib.parse, urllib.error
+
+root = Path('/etc/trustforge/secrets')
+values = dict(line.split('=', 1) for line in (root / 'oidc-credentials.env').read_text().splitlines() if '=' in line)
+base = 'http://127.0.0.1:' + str(int(sys.argv[1]))
+client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+def token(realm, form):
+    url = base + '/realms/' + realm + '/protocol/openid-connect/token'
+    try:
+        with client.open(url, urllib.parse.urlencode(form).encode(), timeout=12) as result:
+            return json.load(result)['access_token']
+    except urllib.error.HTTPError as exc:
+        sys.exit(f"Keycloak {realm}/{form['client_id']} 获取令牌失败，HTTP {exc.code}")
+
+admin = token('master', dict(grant_type='password', client_id='admin-cli',
+    username=values['KC_BOOTSTRAP_ADMIN_USERNAME'], password=values['KC_BOOTSTRAP_ADMIN_PASSWORD']))
+
+def request(path, data=None, bearer=admin, method=None):
+    req = urllib.request.Request(base + '/admin/realms/trustforge-dev/' + path,
+        data=None if data is None else json.dumps(data).encode(), method=method,
+        headers={'Authorization': 'Bearer ' + bearer, 'Content-Type': 'application/json'})
+    try:
+        with client.open(req, timeout=12) as response:
+            raw = response.read()
+            return json.loads(raw) if raw else None
+    except urllib.error.HTTPError as exc:
+        identity = 'admin-cli' if bearer == admin else 'trustforge-users'
+        sys.exit(f"Keycloak {identity} {req.get_method()} {path} 失败，HTTP {exc.code}")
+
+name = 'trustforge-users'
+existing = request('clients?clientId=' + name)
+if not existing:
+    request('clients', dict(clientId=name, enabled=True, protocol='openid-connect', publicClient=False,
+        serviceAccountsEnabled=True, standardFlowEnabled=False, directAccessGrantsEnabled=False,
+        fullScopeAllowed=True, attributes={'trustforge.managed':'true'},
+        protocolMappers=[dict(name='realm-management access', protocol='openid-connect',
+            protocolMapper='oidc-usermodel-client-role-mapper', config={
+                'usermodel.clientRoleMapping.clientId':'realm-management',
+                'claim.name':'resource_access.realm-management.roles', 'jsonType.label':'String',
+                'multivalued':'true','access.token.claim':'true','id.token.claim':'false'})]))
+    existing = request('clients?clientId=' + name)
+cid = existing[0]['id']
+details = request('clients/' + cid)
+if details.get('attributes', {}).get('trustforge.managed') != 'true' or details.get('publicClient') or not details.get('serviceAccountsEnabled'):
+    sys.exit('Refusing to grant roles to an unmanaged Keycloak client.')
+
+# Keycloak 26.8 checks both the admin audience and scope on every Admin REST call.
+# Assign the default on every install path, including a retry after client creation.
+scope_name = 'kc-admin-api'
+def admin_scope():
+    return next((s for s in request('client-scopes') if s['name'] == scope_name), None)
+
+scope = admin_scope()
+if scope is None:
+    # A realm imported with an explicit clientScopes list can lack built-in scopes.
+    request('client-scopes', dict(name=scope_name, protocol='openid-connect',
+        attributes={'include.in.token.scope':'true', 'display.on.consent.screen':'false'}))
+    scope = admin_scope()
+if not scope or scope.get('protocol') != 'openid-connect':
+    sys.exit('Keycloak 缺少有效的 kc-admin-api 客户端作用域')
+scope_id = scope['id']
+mappers = 'client-scopes/' + scope_id + '/protocol-mappers/models'
+if not any(m['protocolMapper'] == 'oidc-admin-api-audience-mapper' for m in request(mappers)):
+    request(mappers, dict(name='Admin API Audience', protocol='openid-connect',
+        protocolMapper='oidc-admin-api-audience-mapper',
+        config={'access.token.claim':'true', 'introspection.token.claim':'true',
+                'lightweight.claim':'true'}))
+defaults = 'clients/' + cid + '/default-client-scopes'
+if not any(s['id'] == scope_id for s in request(defaults)):
+    request(defaults + '/' + scope_id, method='PUT')
+print('  PASS  trustforge-users 已配置 kc-admin-api')
+uid = request('clients/' + cid + '/service-account-user')['id']
+management = request('clients?clientId=realm-management')[0]['id']
+roles = [request('clients/' + management + '/roles/' + role) for role in ('manage-users','view-realm','query-users')]
+request('users/' + uid + '/role-mappings/clients/' + management, roles)
+secret = request('clients/' + cid + '/client-secret')['value']
+access = token('trustforge-dev', dict(grant_type='client_credentials', client_id=name, client_secret=secret))
+request('users?max=1', bearer=access)
+request('roles/Auditor', bearer=access)
+print('  PASS  服务账号已通过用户和角色访问检查')
+with tempfile.NamedTemporaryFile('w', dir=root, delete=False) as output:
+    output.write(secret)
+    os.fchown(output.fileno(), 0, grp.getgrnam('trustforge').gr_gid)
+    os.fchmod(output.fileno(), 0o640)
+os.replace(output.name, root / 'console-users')
+PY
+    tf_env_set "$2" Console__UserAdminSecretRef secret://file//etc/trustforge/secrets/console-users
+    tf_ok "Keycloak user management connected"
+}
+
 tf_detect_primary_ip() {
     ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i=1;i<=NF;i++) if ($i=="src") {print $(i+1); exit}}' || true
 }

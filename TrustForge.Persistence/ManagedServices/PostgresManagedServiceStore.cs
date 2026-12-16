@@ -58,7 +58,7 @@ public sealed class PostgresManagedServiceStore(IDbContextFactory<TrustForgeDbCo
         UpdatedAt = service.UpdatedAt
     };
 
-    private static ManagedService ToDomain(ManagedServiceRecord record) => new(
+    internal static ManagedService ToDomain(ManagedServiceRecord record) => new(
         record.Id, record.Name, record.Environment, record.Owner, record.Host, record.Port,
         record.HostKeyFingerprint, record.SshCredentialRef, record.ProfileId, record.Sans,
         record.CertificatePath, record.ChainPath, record.PrivateKeyPath, record.FileOwner,

@@ -85,7 +85,7 @@ main() {
     install -o root -g root -m 0750 "$helper" /usr/local/sbin/trustforge-certctl
     install -d -o root -g root -m 0755 /etc/trustforge
     install -d -o root -g root -m 0700 /etc/trustforge/services
-    install -d -o root -g root -m 0700 /var/lib/trustforge
+    [[ -d /var/lib/trustforge ]] || install -d -o root -g root -m 0700 /var/lib/trustforge
     install -d -o root -g root -m 0755 /usr/local/libexec/trustforge
     ok "installed /usr/local/sbin/trustforge-certctl"
 

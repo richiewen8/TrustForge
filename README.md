@@ -2,6 +2,10 @@
 
 TrustForge combines internal PKI and certificate lifecycle management with the Technitium DNS Server engine in one Linux application. The DNS engine is embedded in the TrustForge process; PostgreSQL is its persistent data service, and an OIDC identity provider supplies API identity. For isolated deployments, the installer can provision the identity and certificate services locally.
 
+## 中文管理后台
+
+一体化部署后，在内网打开 `https://api.trustforge.internal/`，使用平台账号登录。页面包含 DNS 记录、证书申请和下载、吊销、续期策略、SSH 部署目标和用户角色管理。静态资源嵌入应用，无需外部 CDN。详见[使用说明和 v0.1.1 离线升级步骤](deploy/CONSOLE.md)。
+
 ## Open and build
 
 Open [`TrustForge.sln`](TrustForge.sln) in Visual Studio, or build it with the .NET 10 SDK:
@@ -28,4 +32,4 @@ Certificate issuance, durable worker execution, SSH certificate deployment, heal
 
 ## Upstream DNS engine
 
-TrustForge builds on the [Technitium DNS Server](https://github.com/TechnitiumSoftware/DnsServer) and its [TechnitiumLibrary](https://github.com/TechnitiumSoftware/TechnitiumLibrary). Their source remains build inputs rather than packages: this repository plus a sibling `TechnitiumLibrary` checkout, and releases pin that library by commit (`dns-server-v15.6.2` at `4a5a530a…`, recorded in `build.md`, in each package's `MANIFEST.json`, and in `/var/lib/trustforge/install.json` on an installed host). The DNS web console retains its separate authentication configuration for now; TrustForge API OIDC/RBAC does not yet provide a unified console login.
+TrustForge builds on the [Technitium DNS Server](https://github.com/TechnitiumSoftware/DnsServer) and its [TechnitiumLibrary](https://github.com/TechnitiumSoftware/TechnitiumLibrary). Releases pin the sibling library checkout by commit, recorded in each package's `MANIFEST.json`. The TrustForge console uses platform roles for DNS changes in authorized zones. The advanced Technitium console on port 5380 retains separate authentication.

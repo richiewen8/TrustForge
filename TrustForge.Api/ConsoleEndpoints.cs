@@ -1,0 +1,119 @@
+using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using System.Text.Json;
+using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.Extensions.Options;
+using TrustForge.Core.CertificateJobs;
+using TrustForge.Persistence;
+
+namespace TrustForge.Api;
+
+internal static class ConsoleEndpoints
+{
+    internal static void AddConsoleServices(this IServiceCollection services)
+    {
+        services.AddRateLimiter(o =>
+        {
+            o.RejectionStatusCode = 429;
+            o.AddFixedWindowLimiter("console-login", l =>
+            {
+                l.Window = TimeSpan.FromMinutes(1);
+                l.PermitLimit = 60;
+            });
+        });
+        services.AddHttpClient("ConsoleIdentity", c => c.Timeout = TimeSpan.FromSeconds(12))
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
+        services.AddScoped<ConsoleIdentity>();
+        services.AddScoped<TechnitiumDnsChallengeProvider>();
+    }
+
+    internal static void MapConsole(this WebApplication app, RouteGroupBuilder api)
+    {
+        foreach (var (route, file, mime) in new[] {
+            ("/", "index.html", "text/html"), ("/console.css", "console.css", "text/css"),
+            ("/console.js", "console.js", "text/javascript") })
+        {
+            app.MapGet(route, (HttpContext ctx) =>
+            {
+                var headers = ctx.Response.Headers;
+                headers.CacheControl = "no-store";
+                headers["X-Content-Type-Options"] = "nosniff";
+                headers["Content-Security-Policy"] = "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
+                return Results.Stream(typeof(ConsoleEndpoints).Assembly.GetManifestResourceStream(
+                    $"TrustForge.Api.Console.{file}")!, mime + "; charset=utf-8");
+            }).AllowAnonymous();
+        }
+
+        api.MapPost("/session", (ConsoleLogin body, ConsoleIdentity identity, HttpContext ctx, CancellationToken ct) =>
+        {
+            ctx.Response.Headers.CacheControl = "no-store";
+            return identity.LoginAsync(body, ct);
+        }).AllowAnonymous().RequireRateLimiting("console-login");
+
+        api.MapGet("/console", async (ClaimsPrincipal user, ConsoleStore store, IOptions<TechnitiumDnsOptions> dns,
+            IConfiguration config, CancellationToken ct) => Results.Ok(new {
+                subject = user.FindFirstValue("sub"),
+                name = user.FindFirstValue("preferred_username"),
+                roles = user.FindAll("role").Select(c => c.Value),
+                zones = dns.Value.AllowedZones.Where(z => !string.IsNullOrWhiteSpace(z)),
+                worker = config.GetValue<bool>("CertificateJobs:Worker:Enabled"),
+                inventory = await store.InventoryAsync(ct)
+            })).RequireAuthorization("CertificateReader");
+
+        api.MapPut("/services/{id:guid}/settings", async (Guid id, ConsoleSettings body, ConsoleStore store, CancellationToken ct) =>
+        {
+            if (body.LeadMinutes is < 1 or > 525600)
+                return Results.BadRequest(new { error = "提前时间必须在 1 分钟到 365 天之间" });
+            return await store.ConfigureAsync(id, body.Enabled, body.RenewalEnabled, TimeSpan.FromMinutes(body.LeadMinutes), ct)
+                ? Results.NoContent() : Results.NotFound();
+        }).RequireAuthorization("CertificateOperator");
+
+        api.MapGet("/certificate-jobs/{id:guid}/pem", async (Guid id, bool? chain,
+            ICertificateJobStore jobs, ICertificateArtifactStore files, CancellationToken ct) =>
+        {
+            var job = await jobs.FindByIdAsync(id, ct);
+            if (job?.CertificateFingerprint is not string fingerprint) return Results.NotFound();
+            try
+            {
+                var bundle = await files.GetAsync(id, ct);
+                var certs = new X509Certificate2Collection();
+                certs.ImportFromPem(chain == true ? bundle.ChainPem : bundle.LeafCertificatePem);
+                try
+                {
+                    if (certs.Count == 0 || !certs[0].GetCertHashString(HashAlgorithmName.SHA256)
+                        .Equals(fingerprint, StringComparison.OrdinalIgnoreCase)) return Results.Conflict();
+                    // Re-encode only public certificate blocks, including for full-chain downloads.
+                    return Results.File(Encoding.ASCII.GetBytes(certs.ExportCertificatePems()),
+                        "application/x-pem-file", $"{id:N}-{(chain == true ? "fullchain" : "leaf")}.pem");
+                }
+                finally { foreach (var cert in certs) cert.Dispose(); }
+            }
+            catch (IOException) { return Results.NotFound(); }
+            catch (CryptographicException) { return Results.Conflict(); }
+        }).RequireAuthorization("CertificateReader");
+
+        var admin = api.MapGroup("/admin").RequireAuthorization(policy => policy.RequireRole("PlatformAdmin"));
+        admin.AddEndpointFilter(async (context, next) =>
+        {
+            try { return await next(context); }
+            catch (Exception e) when (e is HttpRequestException or JsonException or IOException or InvalidOperationException or TaskCanceledException)
+            {
+                return Results.Problem("内网服务请求失败，请检查本地 DNS、身份服务及其授权。", statusCode: 502);
+            }
+        });
+        admin.MapGet("/dns", (string zone, TechnitiumDnsChallengeProvider dns, CancellationToken ct) =>
+            dns.ConsoleRecordsAsync(zone, null, ct));
+        admin.MapPost("/dns", (ConsoleRecord record, TechnitiumDnsChallengeProvider dns, CancellationToken ct) =>
+            dns.ConsoleRecordsAsync(record.Zone, record, ct));
+        admin.MapGet("/users", (string? search, int? offset, ConsoleIdentity identity, CancellationToken ct) =>
+            identity.UsersAsync(search, offset ?? 0, ct));
+        admin.MapPost("/users", (NewUser body, ConsoleIdentity identity, CancellationToken ct) =>
+            identity.CreateAsync(body, ct));
+        admin.MapPut("/users/{id:guid}", (Guid id, UserChange body, ClaimsPrincipal user, ConsoleIdentity identity, CancellationToken ct) =>
+            identity.ChangeAsync(id, body, user.FindFirstValue("sub"), ct));
+    }
+
+    internal sealed record ConsoleSettings(bool Enabled, bool RenewalEnabled, int LeadMinutes);
+}

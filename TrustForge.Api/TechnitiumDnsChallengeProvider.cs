@@ -11,7 +11,7 @@ using TrustForge.Core.Security;
 
 namespace TrustForge.Api;
 
-public sealed class TechnitiumDnsChallengeProvider(
+public sealed partial class TechnitiumDnsChallengeProvider(
     IHttpClientFactory httpClientFactory,
     ISecretResolver secretResolver,
     IOptions<TechnitiumDnsOptions> options) : IDnsChallengeProvider

@@ -219,6 +219,8 @@ jobs:
         run: |
           sudo apt-get -qq update && sudo apt-get -qq -y install shellcheck
           scripts=(
+            TrustForge/deploy/upgrade-console.sh
+            "$TF_UNPACKED/deploy/upgrade-console.sh"
             TrustForge/deploy/bare-metal/install.sh
             TrustForge/deploy/bare-metal/common.sh
             TrustForge/deploy/bare-metal/setup-step-ca.sh

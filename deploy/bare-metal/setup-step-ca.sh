@@ -107,17 +107,17 @@ install_smallstep_apt_repo() {
     apt-get -qq update
     apt-get -qq -y --no-install-recommends install ca-certificates curl gpg openssl python3 git
     install -d -m 0755 /etc/apt/keyrings
-    if [[ ! -f /etc/apt/keyrings/smallstep.asc ]]; then
+    if [[ ! -s /etc/apt/keyrings/smallstep.gpg ]]; then
         curl -fsSL --max-time 60 https://packages.smallstep.com/keys/apt/repo-signing-key.gpg |
-            gpg --dearmor --yes -o /etc/apt/keyrings/smallstep.asc
-        chmod 0644 /etc/apt/keyrings/smallstep.asc
+            gpg --dearmor --yes -o /etc/apt/keyrings/smallstep.gpg
+        chmod 0644 /etc/apt/keyrings/smallstep.gpg
     fi
     cat >/etc/apt/sources.list.d/smallstep.sources <<'EOF'
 Types: deb
 URIs: https://packages.smallstep.com/stable/debian
 Suites: debs
 Components: main
-Signed-By: /etc/apt/keyrings/smallstep.asc
+Signed-By: /etc/apt/keyrings/smallstep.gpg
 EOF
     chmod 0644 /etc/apt/sources.list.d/smallstep.sources
     apt-get -qq update

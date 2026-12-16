@@ -29,6 +29,7 @@ public static class PersistenceServiceCollectionExtensions
                 npgsql.MigrationsAssembly(typeof(TrustForgeDbContext).Assembly.FullName)));
         services.AddScoped<ICertificateJobStore, PostgresCertificateJobStore>();
         services.AddScoped<IManagedServiceStore, PostgresManagedServiceStore>();
+        services.AddScoped<ConsoleStore>();
         services.AddScoped<IDeploymentVersionStore, PostgresDeploymentVersionStore>();
         services.AddScoped<ICertificateAlertStore, PostgresCertificateAlertStore>();
         services.AddScoped<IRenewalCandidateStore, PostgresRenewalCandidateStore>();

@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TrustForge · 内网管理中心</title>
+<link rel="stylesheet" href="/console.css">
+<script src="/console.js" defer></script>
+</head>
+<body>
+<svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+<symbol id="logo" viewBox="0 0 40 44"><path fill="#12b5a5" d="M20 1 38 8v13q0 13-18 22Q2 34 2 21V8z"/><path fill="#fff" d="M10 12h20v5H10zm0 8h12v5h-4v7l-5-4v-3h-3z"/><path fill="#094849" d="M25 20h5l-5 8z"/></symbol>
+</svg>
+<section id="login">
+<div class="intro">
+<div class="brand"><svg><use href="#logo"/></svg>TrustForge</div>
+<div><span class="eyebrow">TRUSTFORGE &nbsp; / &nbsp; 内网管理中心</span>
+<h1>域名与证书管理</h1><p>管理内网解析、证书生命周期与服务器访问权限。</p></div>
+<svg viewBox="0 0 550 230" aria-hidden="true" class="graph">
+<g fill="none" stroke="#398584"><path d="M30 130H125L180 75H260M112 205l64-64h60M275 110h90l75-75h90M300 116h86l53 53h76M272 130v75"/><circle cx="270" cy="106" r="90" stroke-dasharray="4 8"/><circle cx="270" cy="106" r="68"/></g>
+<g fill="#58e3ce"><circle cx="30" cy="130" r="5"/><circle cx="112" cy="205" r="5"/><circle cx="530" cy="35" r="5"/><circle cx="515" cy="169" r="5"/><circle cx="272" cy="205" r="5"/></g>
+<use href="#logo" x="234" y="66" width="72" height="80"/></svg>
+</div>
+<form id="signin"><div class="brand"><svg><use href="#logo"/></svg>TrustForge</div>
+<h2>登录管理后台</h2><p>使用本地身份服务中的平台账号</p>
+<label>用户名<input name="username" placeholder="请输入用户名" autocomplete="username" required></label>
+<label>密码<input name="password" placeholder="请输入密码" type="password" autocomplete="current-password" required></label>
+<button class="primary">登录</button><output role="alert"></output></form>
+</section>
+<div id="app" hidden>
+<aside><div class="brand"><svg><use href="#logo"/></svg>TrustForge</div>
+<nav></nav><footer><strong id="account"></strong><small id="role"></small><button id="logout">退出登录</button></footer></aside>
+<div class="workspace"><header><button id="menu" aria-label="展开菜单">☰</button><span>管理中心　 /　 <b id="crumb"></b></span><button id="reload">刷新数据</button></header>
+<main><div class="heading"><div><h1 id="title"></h1><p id="subtitle"></p></div><div id="actions"></div></div>
+<div id="content"></div></main></div></div>
+<dialog><form id="edit"><div class="heading"><h2></h2><button type="button" id="close" aria-label="关闭">×</button></div><div id="fields"></div><output role="alert"></output><div class="end"><button id="cancel" type="button">取消</button><button class="primary" id="save">确认</button></div></form></dialog>
+<div id="toast" role="status" hidden></div>
+</body></html>

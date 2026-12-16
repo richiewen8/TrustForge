@@ -18,6 +18,7 @@ TARGET_HOST="127.0.0.1"
 SSH_SECRET_FILE="$SECRETS_DIR/ssh-local.json"
 RENEWAL_LEAD_TIME="0.08:00:00"
 SKIP_ISSUE=0
+PACKAGES_INSTALLED=0
 
 usage() {
     cat <<'EOF'
@@ -44,6 +45,7 @@ while [[ $# -gt 0 ]]; do
         --ssh-secret) SSH_SECRET_FILE=${2:?--ssh-secret needs a path}; shift 2 ;;
         --renewal-lead-time) RENEWAL_LEAD_TIME=${2:?--renewal-lead-time needs a TimeSpan}; shift 2 ;;
         --skip-issue) SKIP_ISSUE=1; shift ;;
+        --packages-installed) PACKAGES_INSTALLED=1; shift ;;
         -h|--help) usage; exit 0 ;;
         *) usage >&2; tf_die "unknown option: $1" ;;
     esac
@@ -83,7 +85,7 @@ mint_bootstrap_cert() {
 
     chown root:www-data "$boot/certificate.pem" "$boot/chain.pem" "$boot/private-key.pem"
     chmod 0644 "$boot/certificate.pem" "$boot/chain.pem"
-    chmod 0640 "$boot/private-key.pem"
+    chmod 0600 "$boot/private-key.pem"
     ln -sfn "$boot" "$current"
     tf_ok "prepared bootstrap symlink $current -> $boot for $domain"
 }
@@ -171,7 +173,7 @@ register_and_issue() {
   "privateKeyPath": "${key_path}",
   "fileOwner": "root",
   "fileGroup": "www-data",
-  "fileMode": "0640",
+  "fileMode": "0600",
   "remoteHelperId": "trustforge-certctl-v1",
   "reloadActionId": "nginx-reload",
   "healthCheckId": "${health_id}",
@@ -193,7 +195,7 @@ EOF
   "privateKeyPath": "${key_path}",
   "fileOwner": "root",
   "fileGroup": "www-data",
-  "fileMode": "0640",
+  "fileMode": "0600",
   "remoteHelperId": "trustforge-certctl-v1",
   "reloadActionId": "nginx-reload",
   "healthCheckId": "${health_id}"
@@ -231,8 +233,10 @@ main() {
     [[ -n $API_DOMAIN ]] || tf_die "--api-domain is required"
 
     export DEBIAN_FRONTEND=noninteractive
-    apt-get -qq update
-    apt-get -qq -y --no-install-recommends install nginx openssl curl python3
+    if [[ $PACKAGES_INSTALLED == 0 ]]; then
+        apt-get -qq update
+        apt-get -qq -y --no-install-recommends install nginx openssl curl python3
+    fi
 
     if [[ ! -x /usr/local/sbin/trustforge-certctl ]]; then
         "$SCRIPT_DIR/install-target-helper.sh" --local --control-plane-secret "$(basename "$SSH_SECRET_FILE")"

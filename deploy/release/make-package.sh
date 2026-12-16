@@ -267,6 +267,7 @@ which it resolves relative to the package root."
     # box means a 100644 index entry stays invisible here. Setting the mode in the packager as well
     # as in the index means a published release is installable even if the index regresses.
     chmod 0755 "$stage/$top/deploy/bare-metal/install.sh"
+    install -m 0755 "$REPO_ROOT/deploy/upgrade-console.sh" "$stage/$top/deploy/upgrade-console.sh"
     chmod 0644 "$stage/$top/deploy/bare-metal/trustforge.service"
     chmod 0644 "$stage/$top/deploy/bare-metal/trustforge.env.example"
 
@@ -306,6 +307,7 @@ which it resolves relative to the package root."
         fi
     done
 
+    install -m 0644 "$REPO_ROOT/deploy/CONSOLE.md" "$stage/$top/docs/CONSOLE.md"
     for f in "${DOC_FILES[@]}"; do
         [[ -f $REPO_ROOT/$f ]] ||
             die "docs/$f is listed in DOC_FILES but does not exist in the repository."
@@ -326,12 +328,15 @@ To install on Ubuntu 26.04 with systemd, from a machine with no source checkout:
     sha256sum -c $(pkg_name).sha256
     tar -xzf $(pkg_name)
     cd $top
-    sudo bash deploy/bare-metal/install.sh
+    sudo bash deploy/bare-metal/install.sh --all-in-one --yes
 
-The application is framework-dependent, so this is not an offline install: the installer fetches the
-ASP.NET Core 10 shared runtime from dot.net. Read docs/BAREMETAL.md before the first run. Port 53, an
-OIDC issuer, PostgreSQL 17 and the settings that are frozen at first boot are preconditions; the
-installer detects them and will not reconfigure your host on your behalf.
+For an existing all-in-one deployment from 88744731, use the offline upgrade instead:
+
+    sudo bash deploy/upgrade-console.sh
+
+Read docs/BAREMETAL.md before installation. The all-in-one installer downloads dependencies,
+configures local DNS, PostgreSQL, Keycloak, step-ca and HTTPS, and switches the host resolver.
+Open https://api.trustforge.internal/ on your intranet. See docs/CONSOLE.md for sign-in instructions.
 EOF
     chmod 0644 "$stage/$top/README.md"
 }
@@ -403,7 +408,7 @@ write_manifest() {
   "baseImageDigest": "$BASE_IMAGE_DIGEST",
   "buildHost": "$BUILD_HOST",
   "buildTimestamp": "$BUILD_TIMESTAMP",
-  "installCommand": "sudo bash deploy/bare-metal/install.sh",
+  "installCommand": "sudo bash deploy/bare-metal/install.sh --all-in-one --yes",
   "checksums": "SHA256SUMS",
   "license": "GPL-3.0"
 }
