@@ -1,5 +1,7 @@
 # TrustForge operations manual
 
+**中文案例**　[第 8 节 · Nextcloud 接入内网 HTTPS](#nextcloud-https) 记录了 Ubuntu 26.04 上 Apache 的证书部署、故障处理及续期验收。
+
 This manual is for operators who run TrustForge in production: where durable state lives,
 how to back it up and restore it, how to rotate keys, how to upgrade the schema, and how to
 monitor the system. The backup/restore procedure here is rehearsed end to end by the
@@ -569,3 +571,51 @@ Technitium DNS, real SSH target): `preflight.sh` 42 PASS / 0 FAIL of 42, `drill.
 of 12, and `dev/acme-lab/verify.sh` afterwards 111 PASS / 0 FAIL / 0 SKIP — the drill left no
 background renewals and the target serving a valid certificate. See `dev/acceptance/README.md` for
 the target-side and control-plane prerequisites.
+
+<a id="nextcloud-https"></a>
+
+## 8. Nextcloud 接入内网 HTTPS（2026-12-16）
+
+**现场结果**　TrustForge v0.1.1 已为 Nextcloud 35.0.0 签发正式证书，管理员确认 `finish` 执行完成。已完成切换的服务器无需重新接入。日常巡检从下方“续期与巡检”开始。
+
+仓库提供[完整操作手册](docs/nextcloud-10.0.0.13.md)和[本次现场脚本](docs/nextcloud-13.sh)。仅持有旧版安装包时，从项目源码的 `docs/` 目录取得这两个文件。脚本固定了本次服务器地址、SSH 主机指纹、Apache 站点和域名，不适合原样运行在其他环境。
+
+### 8.1 环境与迁移范围
+
+| 角色 | 地址 | 配置 |
+|---|---|---|
+| TrustForge | 10.0.0.11 | 内网 DNS、CA、中文管理后台、本机 PostgreSQL |
+| Nextcloud | 10.0.0.13 | Ubuntu 26.04.1、Apache2、PHP CLI 8.5.4、/var/www/nextcloud |
+| Office | 10.0.0.12 | 独立服务，沿用原部署 |
+
+旧地址 10.0.0.38 已销毁。旧域名 nextcloud.internal.ventiwang.com 的证书已于 2026-11-10 18:58:35 UTC 到期，恢复旧配置无法恢复证书有效性。最终唯一入口为 `https://nextcloud.trustforge.internal/`。
+
+### 8.2 首次接入顺序
+
+1. 在 13 核对 Apache 虚拟主机、SSH ED25519 主机指纹和 `occ status`，记录原有可信域名、CLI URL 与证书有效期。后台创建 A 记录 `nextcloud.trustforge.internal → 10.0.0.13`，在 11、13 和客户机分别验证解析。
+2. 将脚本上传到 11 的 venti 家目录，用 venti 执行 `bash ~/nextcloud-13.sh prepare`。脚本生成专用部署凭据，只向 13 发送公钥和安装材料，离线安装助手，备份配置，创建 Apache 新虚拟主机及两天有效的临时证书。此时不要通过新域名登录。
+3. 在 **服务器管理 → 登记服务** 填写 Nextcloud、10.0.0.13、端口 22、现场主机指纹和新域名。凭据填 `secret://file//etc/trustforge/secrets/ssh-nextcloud.json`，路径填 `/etc/trustforge/tls/nextcloud/current`，动作填 `apache2-reload` 和 `nextcloud-443`，私钥权限为 root:root 0600。
+4. 在 11 执行 `bash ~/nextcloud-13.sh sync`。它通过只读查询定位唯一登记记录，在 13 安装服务 JSON，并按域名检查本机 443 返回的证书。**临时证书也能通过这项检查。**
+5. 在后台执行 **检查连接 → 证书管理 → 申请证书 → Nextcloud → 确认申请**。等待“签发任务”成功。11 使用内网根证书验证下方 status.php，客户端信任同一根证书后检查登录和文件读写。
+6. 在 11 执行 `bash ~/nextcloud-13.sh finish`，验证正式版本、停用旧站点、收敛可信域名和 CLI URL。核对客户端、WebDAV 和 Office 回调地址。单独核查旧 DNS 与续期任务，保留其他应用共用的 CA 和定时器。
+
+### 8.3 本次故障与处理
+
+| 现象 | 定位与处理 |
+|---|---|
+| sync 提示需要唯一匹配的服务 | 查询同时匹配主机、端口、域名数组、主机指纹及凭据。先查登记记录，避免重复创建。首次失败的具体字段未留存，重试已找到唯一记录。 |
+| sync 报 reloadActionId 和 healthCheckId 不匹配 | 数据库确认误用了 nginx-reload、tls-health-443。只修正目标记录为 apache2-reload、nextcloud-443，返回 UPDATE 1。重跑 sync 后通过 SNI 检查。详见操作手册第 8.1 节。 |
+| finish 报 curl (60) self-signed certificate，随后 JSONDecodeError | 当时尚未完成正式签发。旧脚本把 curl 的空输出交给 JSON 解析器，切换已在停用旧站点之前中止。完成后台签发再运行 finish 成功。不要关闭 TLS 校验或改写服务 JSON。 |
+
+### 8.4 续期与巡检
+
+在 11 上执行，记录证书序列号、有效期及应用状态。
+
+```bash
+sudo curl -fsS --cacert /etc/trustforge/secrets/root_ca.crt \
+  https://nextcloud.trustforge.internal/status.php
+openssl s_client -connect 10.0.0.13:443 -servername nextcloud.trustforge.internal </dev/null 2>/dev/null |
+  openssl x509 -noout -subject -issuer -serial -dates -ext subjectAltName
+```
+
+预期 installed 为 true、maintenance 和 needsDbUpgrade 为 false。后台核对服务和自动续期已启用，提前量小于实际证书寿命。首次自动续期后核实任务成功、序列号变化、到期时间延长及应用仍可访问。故障回退前先停用该服务并等待运行中任务结束，按操作手册第 8.2 节核对旧证书条件。
