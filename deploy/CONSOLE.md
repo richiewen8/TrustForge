@@ -32,6 +32,8 @@ sudo systemctl restart trustforge
 
 ## 登录与日常使用
 
+**Nextcloud 实例**　参见[内网 HTTPS 操作手册](../docs/nextcloud-10.0.0.13.md)。本例 Apache 站点的重载动作填 `apache2-reload`，健康检查填 `nextcloud-443`。同步部署配置后仍需在“证书管理”提交申请，等“签发任务”成功并验证正式证书后再切换域名。
+
 工作站需能通过内网 DNS 解析 api.trustforge.internal，并信任该服务器的 CA 根证书。访问 https://api.trustforge.internal/，默认平台账号为 trustforge-operator。仅在服务器终端读取平台凭据
 
 ```bash

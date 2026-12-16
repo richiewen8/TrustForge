@@ -1308,13 +1308,19 @@ stage_support_files() {
     else
         doc_src=$root
     fi
-    for f in BAREMETAL.md DEPLOYMENT.md OPERATIONS.md README.md SECURITY.md build.md CHANGELOG.md LICENSE CONSOLE.md; do
+    for f in BAREMETAL.md DEPLOYMENT.md OPERATIONS.md README.md SECURITY.md build.md CHANGELOG.md LICENSE CONSOLE.md nextcloud-10.0.0.13.md; do
         if [[ -f $doc_src/$f ]]; then
             install -m 0644 -o root -g root "$doc_src/$f" "$APP_ROOT/docs/$f"
         elif [[ -f $root/docs/$f ]]; then
             install -m 0644 -o root -g root "$root/docs/$f" "$APP_ROOT/docs/$f"
         fi
     done
+    if [[ -f $root/docs/nextcloud-13.sh ]]; then
+        install -m 0755 -o root -g root "$root/docs/nextcloud-13.sh" "$APP_ROOT/docs/nextcloud-13.sh"
+    fi
+    if [[ $doc_src == "$root" && -f $APP_ROOT/docs/OPERATIONS.md ]]; then
+        sed -i 's|(docs/nextcloud-|(nextcloud-|g' "$APP_ROOT/docs/OPERATIONS.md"
+    fi
     if [[ -f $APP_ROOT/docs/BAREMETAL.md ]]; then
         ln -sfn "$APP_ROOT/docs/BAREMETAL.md" "$APP_ROOT/BAREMETAL.md"
     fi

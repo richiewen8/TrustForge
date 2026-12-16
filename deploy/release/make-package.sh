@@ -308,12 +308,17 @@ which it resolves relative to the package root."
     done
 
     install -m 0644 "$REPO_ROOT/deploy/CONSOLE.md" "$stage/$top/docs/CONSOLE.md"
+    install -m 0644 "$REPO_ROOT/docs/nextcloud-10.0.0.13.md" "$stage/$top/docs/"
+    install -m 0755 "$REPO_ROOT/docs/nextcloud-13.sh" "$stage/$top/docs/"
+    bash -n "$stage/$top/docs/nextcloud-13.sh"
     for f in "${DOC_FILES[@]}"; do
         [[ -f $REPO_ROOT/$f ]] ||
             die "docs/$f is listed in DOC_FILES but does not exist in the repository."
         cp -p "$REPO_ROOT/$f" "$stage/$top/docs/$f"
         chmod 0644 "$stage/$top/docs/$f"
     done
+    # OPERATIONS.md moves into docs/ in the Linux archive.
+    sed -i 's|(docs/nextcloud-|(nextcloud-|g' "$stage/$top/docs/OPERATIONS.md"
     log "staged app/, deploy/bare-metal/, remote-helper/ and docs/ under $top/"
 }
 
@@ -337,6 +342,7 @@ For an existing all-in-one deployment from 88744731, use the offline upgrade ins
 Read docs/BAREMETAL.md before installation. The all-in-one installer downloads dependencies,
 configures local DNS, PostgreSQL, Keycloak, step-ca and HTTPS, and switches the host resolver.
 Open https://api.trustforge.internal/ on your intranet. See docs/CONSOLE.md for sign-in instructions.
+For the site-specific Nextcloud example see docs/nextcloud-10.0.0.13.md and docs/nextcloud-13.sh.
 EOF
     chmod 0644 "$stage/$top/README.md"
 }
