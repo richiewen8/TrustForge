@@ -5,6 +5,17 @@ TrustForge/**
 !TrustForge/Directory.Build.*
 !TrustForge/TrustForge.Api/
 !TrustForge/TrustForge.Api/**
+# Only the four files embedded by TrustForge.Api.csproj for offline enrollment.
+!TrustForge/deploy/
+TrustForge/deploy/**
+!TrustForge/deploy/bare-metal/
+TrustForge/deploy/bare-metal/**
+!TrustForge/deploy/bare-metal/enroll-server.py
+!TrustForge/deploy/bare-metal/https-check.py
+!TrustForge/deploy/bare-metal/install-target-helper.sh
+!TrustForge/remote-helper/
+TrustForge/remote-helper/**
+!TrustForge/remote-helper/trustforge-certctl
 !TrustForge/TrustForge.Core/
 !TrustForge/TrustForge.Core/**
 !TrustForge/TrustForge.Persistence/
