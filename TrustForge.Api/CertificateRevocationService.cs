@@ -44,7 +44,8 @@ public sealed class CertificateRevocationService(
         CertificateRevocationReason reason,
         string idempotencyKey,
         string requestedBy,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Guid? expectedJobId = null)
     {
         ManagedService? service = await services.FindByIdAsync(serviceId, cancellationToken);
         if (service is null)
@@ -58,6 +59,8 @@ public sealed class CertificateRevocationService(
             .FirstOrDefault(version => version.Status == DeploymentVersionStatus.Active);
         if (active is null)
             return new RevocationResult(RevocationStatus.NoActiveCertificate, null);
+        if (expectedJobId.HasValue && active.JobId != expectedJobId.Value)
+            return new RevocationResult(RevocationStatus.FingerprintMismatch, null);
 
         // ux_certificate_jobs_active_service rejects any newer submission while a job runs, so the newest
         // job is the only one that can still be in flight.

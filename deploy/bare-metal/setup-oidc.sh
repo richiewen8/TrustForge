@@ -114,7 +114,7 @@ main() {
         tf_ok "Keycloak already installed at $KC_HOME"
     fi
 
-    install -d -m 0750 -o root -g root "$SECRETS_DIR"
+    [[ -d $SECRETS_DIR ]] || install -d -m 0750 -o root -g root "$SECRETS_DIR"
     local cred_file="$SECRETS_DIR/oidc-credentials.env"
     local kc_admin_pass dev_pass
     if [[ -f $cred_file ]]; then
@@ -137,7 +137,11 @@ EOF
     chown root:root "$cred_file"
     chmod 0600 "$cred_file"
 
-    install -d -m 0750 -o "$KC_USER" -g "$KC_USER" "$KC_HOME/data/import"
+    # install -d creates missing parents as root. Keycloak must also write under data.
+    install -d -m 0750 -o "$KC_USER" -g "$KC_USER" \
+        "$KC_HOME/data" "$KC_HOME/data/h2" "$KC_HOME/data/import"
+    runuser -u "$KC_USER" -- test -w "$KC_HOME/data/h2" ||
+        tf_die "Keycloak cannot write to $KC_HOME/data/h2"
     cp "$realm_src" "$KC_HOME/data/import/trustforge-dev-realm.json"
     chown "$KC_USER:$KC_USER" "$KC_HOME/data/import/trustforge-dev-realm.json"
     chmod 0640 "$KC_HOME/data/import/trustforge-dev-realm.json"
@@ -190,7 +194,7 @@ WantedBy=multi-user.target
 EOF
 
     systemctl daemon-reload
-    systemctl enable --now keycloak.service
+    systemctl enable keycloak.service
     systemctl restart keycloak.service
 
     tf_wait_for "Keycloak realm readiness" 90 \
@@ -199,6 +203,7 @@ EOF
     tf_ok "Keycloak listening on http://${KC_HOST}:${KC_PORT} (issuer: $OIDC_ISSUER_URL)"
 
     if [[ -f $ENV_FILE ]]; then
+        tf_setup_console_users "$KC_PORT" "$ENV_FILE"
         tf_env_set "$ENV_FILE" "Authentication__Authority" "$OIDC_ISSUER_URL"
         tf_env_set "$ENV_FILE" "Authentication__Audience" "$AUDIENCE"
         if [[ $OIDC_ISSUER_URL == http://127.0.0.1* || $OIDC_ISSUER_URL == http://localhost* ]]; then

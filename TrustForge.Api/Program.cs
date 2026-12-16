@@ -116,7 +116,9 @@ builder.Services.AddAuthorization(options =>
     options.AddPolicy("CertificateRevoker", policy => policy.RequireRole("PlatformAdmin"));
 });
 
+builder.Services.AddConsoleServices();
 WebApplication app = builder.Build();
+app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 
@@ -141,6 +143,7 @@ app.MapGet("/health/ready", async (IDbContextFactory<TrustForgeDbContext> contex
 }).AllowAnonymous();
 
 RouteGroupBuilder api = app.MapGroup("/api/v1");
+app.MapConsole(api);
 
 api.MapPost("/services", async (
     CreateManagedServiceRequest request,
@@ -324,7 +327,7 @@ api.MapPost("/services/{id:guid}/revocations", async (
         || !Enum.IsDefined(reason))
         return Results.ValidationProblem(new Dictionary<string, string[]> { ["reason"] = ["reason must be Unspecified, KeyCompromise, CaCompromise, AffiliationChanged, Superseded, or CessationOfOperation."] });
 
-    RevocationResult result = await revocations.RequestAsync(id, reason, idempotencyKey.Trim(), subject, cancellationToken);
+    RevocationResult result = await revocations.RequestAsync(id, reason, idempotencyKey.Trim(), subject, cancellationToken, body.ExpectedJobId);
     // Only the outcomes that reached the CA must carry a record; the conflict outcomes below legitimately have none.
     if (result.Revocation is null && result.Status is not (RevocationStatus.ServiceNotFound or RevocationStatus.JobActive
             or RevocationStatus.NoActiveCertificate or RevocationStatus.CertificateMaterialMissing or RevocationStatus.FingerprintMismatch))
@@ -609,7 +612,7 @@ internal sealed record CertificateJobResponse(
         job.FailureStage, job.FailureSummary, job.Transitions);
 }
 
-internal sealed record CreateRevocationRequest(string Reason);
+internal sealed record CreateRevocationRequest(string Reason, Guid? ExpectedJobId = null);
 
 internal sealed record CertificateRevocationResponse(
     Guid Id,

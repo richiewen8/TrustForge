@@ -36,6 +36,7 @@ DRY_RUN=0
 ASSUME_YES=0
 RESEED_DNS=0
 SKIP_POSTGRES=0
+RESUME_CONFIG=0
 SOURCE_ROOT=$REPO_ROOT
 DB_PASSWORD_FILE=
 OIDC_AUTHORITY=
@@ -100,6 +101,10 @@ Options:
   --dry-run                Preflight, then print the ordered mutation plan and exit.
                            Issues read-only network probes; leaves no state behind.
   --yes                    Never prompt.
+  --resume-config          Resume an interrupted package installation before first service start.
+                           Use the original --package-file and the corrected deployment scripts.
+  --resume-oidc            Repair local Keycloak data permissions and finish interrupted
+                           all-in-one HTTPS setup (use alone, with default domains).
   --package-file ARCHIVE   Install from a release .tar.gz instead of building. Refuses the archive
                            until its member listing, modes, manifest and checksums have passed;
                            mutually exclusive with --source-dir and --technitium-library.
@@ -192,6 +197,7 @@ parse_args() {
             --check-only) CHECK_ONLY=1 ;;
             --dry-run) DRY_RUN=1 ;;
             --yes) ASSUME_YES=1 ;;
+            --resume-config) RESUME_CONFIG=1 ;;
             --reseed-dns) RESEED_DNS=1 ;;
             --skip-postgres) SKIP_POSTGRES=1 ;;
             --source-dir) SOURCE_ROOT=${2:?--source-dir needs a path}; SOURCE_DIR_GIVEN=1; shift ;;
@@ -520,7 +526,7 @@ prepare_package_stage() {
         die "cannot create a staging directory under ${TMPDIR:-/var/tmp}."
     # main() installs the matching cleanup; --check-only and --dry-run reach here before it does, so
     # the same trap is installed for them as well rather than leaving the scratch tree behind.
-    trap 'cleanup_package_stage; rm -rf "$BUILD_ROOT"' EXIT
+    trap cleanup_package_stage EXIT
     log "validating and unpacking $PACKAGE_FILE"
     if ! validate_package_archive "$PACKAGE_FILE" "$PKG_STAGE"; then
         die "$PACKAGE_FILE is not acceptable as a release package; nothing was installed."
@@ -686,6 +692,35 @@ check_postgres_host() {
         return 0
     fi
     clusters=$(pg_lsclusters -h 2>/dev/null || true)
+    if [[ $RESUME_CONFIG -eq 1 ]]; then
+        local required
+        for required in trustforge.service trustforge.env.example common.sh install-target-helper.sh \
+                        setup-acme-dns.sh setup-nginx-tls.sh setup-oidc.sh setup-step-ca.sh; do
+            [[ -s $SCRIPT_DIR/$required ]] || die "resume requires $required beside install.sh."
+        done
+        [[ $clusters != *$'\n'* && $clusters =~ ^17[[:space:]]+main[[:space:]]+5432[[:space:]]+online[[:space:]] ]] ||
+            die "resume requires only the online PostgreSQL 17/main cluster on port 5432."
+        [[ ! -e $STATE_FILE && ! -e $UNIT_FILE && -s $ENV_FILE &&
+           -s $SECRETS_DIR/database-password && -s $SECRETS_DIR/dns-admin-password &&
+           -x $RUNTIME_ROOT/dotnet && -L $APP_ROOT/app/current ]] ||
+            die "not an interrupted installation at the configuration stage."
+        if [[ $(readlink -f "$APP_ROOT/app/current") != "$APP_ROOT/app/$PKG_VERSION-$PKG_GIT_SHA_SHORT-"* ]] ||
+            ! cmp -s "$APP_ROOT/app/current/TrustForge.dll" "$PKG_ROOT/app/TrustForge.dll"; then
+            die "the original package does not match the staged application."
+        fi
+        local saved_password connection
+        saved_password=$(<"$SECRETS_DIR/database-password")
+        connection=$(grep '^ConnectionStrings__TrustForge=' "$ENV_FILE" || true)
+        if [[ $connection != "ConnectionStrings__TrustForge=Host=127.0.0.1;Port=5432;Database=trustforge;Username=trustforge;Password=$saved_password" ]] ||
+            ! grep -Fxq "Authentication__Authority=$OIDC_AUTHORITY" "$ENV_FILE" ||
+            ! grep -Fxq "Authentication__Audience=$OIDC_AUDIENCE" "$ENV_FILE"; then
+            die "saved database or OIDC settings do not match the interrupted installation."
+        fi
+        [[ $(runuser -u postgres -- psql -XAtqc "SELECT NOT EXISTS (SELECT FROM pg_roles WHERE rolname='trustforge') AND NOT EXISTS (SELECT FROM pg_database WHERE datname='trustforge')") == t ]] ||
+            die "cannot confirm an unused TrustForge role and database; refusing to resume."
+        ok "matched staged application, saved configuration and unused local cluster"
+        return 0
+    fi
     if command -v pg_lsclusters >/dev/null 2>&1 && [[ -n $clusters ]]; then
         bad "this host already has a PostgreSQL cluster:"
         probe "$(pg_lsclusters -h 2>/dev/null | head -3 | tr '\n' ' ')"
@@ -726,6 +761,7 @@ check_resources_and_time() {
 }
 
 check_outbound() {
+    [[ $RESUME_CONFIG == 0 ]] || return 0
     # api.nuget.org is only worth probing when something on this host is about to restore packages.
     # In package mode the bytes are already published, so demanding the feed would be a lie in the
     # preflight and an unnecessary failure for an air-gapped-ish mirror of dot.net plus PGDG.
@@ -786,6 +822,10 @@ run_preflight() {
 }
 
 print_plan() {
+    if [[ $RESUME_CONFIG == 1 ]]; then
+        log "Reuse staged application and credentials, back up configuration, provision the local database, migrate and start requested services."
+        return 0
+    fi
     # Step 5 is where the modes diverge, and --dry-run must not promise a compile that package mode
     # never performs.
     local build_line
@@ -1000,10 +1040,11 @@ generate_env_file() {
     else
         install -m 0600 -o root -g root "$DEPLOY_DIR/trustforge.env.example" "$ENV_FILE"
     fi
-    if grep -q '__TF_' "$ENV_FILE"; then
-        sed -i "s|__TF_DB_PASSWORD__|$DB_PASSWORD|g; s|__TF_OIDC_AUTHORITY__|$OIDC_AUTHORITY|g; s|__TF_OIDC_AUDIENCE__|$OIDC_AUDIENCE|g" "$ENV_FILE"
+    local pending='^[[:space:]]*[[:alpha:]_][[:alnum:]_]*=.*__TF_'
+    if grep -Eq "$pending" "$ENV_FILE"; then
+        sed -i -E "/$pending/ { s|__TF_DB_PASSWORD__|$DB_PASSWORD|g; s|__TF_OIDC_AUTHORITY__|$OIDC_AUTHORITY|g; s|__TF_OIDC_AUDIENCE__|$OIDC_AUDIENCE|g; }" "$ENV_FILE"
     fi
-    if grep -q '__TF_' "$ENV_FILE"; then
+    if grep -Eq "$pending" "$ENV_FILE"; then
         die "an unexpanded sentinel remains in $ENV_FILE."
     fi
     chmod 0600 "$ENV_FILE"
@@ -1026,8 +1067,9 @@ provision_postgres() {
     roles=$(runuser -u postgres -- psql -tAc "SELECT count(*) FROM pg_roles WHERE rolname='$SERVICE_USER'") ||
         die "cannot query the cluster as the postgres user; check that the cluster is running."
     if [[ $roles == 0 ]]; then
-        runuser -u postgres -- psql -v ON_ERROR_STOP=1 -v pw="$DB_PASSWORD" \
-            -c "CREATE ROLE $SERVICE_USER LOGIN PASSWORD :'pw'" >>"$INSTALL_LOG" 2>&1 ||
+        # psql expands variables in script input. Keep the password out of process arguments.
+        printf "CREATE ROLE %s LOGIN PASSWORD '%s';\n" "$SERVICE_USER" "$DB_PASSWORD" |
+            runuser -u postgres -- psql -X -v ON_ERROR_STOP=1 >>"$INSTALL_LOG" 2>&1 ||
             die "could not create the '$SERVICE_USER' role."
         vlog "created the $SERVICE_USER role"
     else
@@ -1192,6 +1234,12 @@ free_port_53_stub() {
         return 0
     fi
     log "releasing port 53 from systemd-resolved stub listener (--free-port-53)"
+    if grep -Eq '^nameserver[[:space:]]+127\.0\.0\.(53|54)([[:space:]]|$)' /etc/resolv.conf; then
+        grep -q '^nameserver ' /run/systemd/resolve/resolv.conf ||
+            die "no upstream resolver for installation; keeping the DNS stub active."
+        cp -L /etc/resolv.conf /etc/resolv.conf.pre-trustforge
+        ln -sfn /run/systemd/resolve/resolv.conf /etc/resolv.conf
+    fi
     install -d -m 0755 /etc/systemd/resolved.conf.d
     printf '[Resolve]\nDNSStubListener=no\n' >/etc/systemd/resolved.conf.d/10-trustforge.conf
     systemctl restart systemd-resolved
@@ -1203,7 +1251,7 @@ free_port_53_stub() {
 
 switch_host_resolver_to_local() {
     [[ $FREE_PORT_53 -eq 1 ]] || return 0
-    if [[ -L /etc/resolv.conf || -f /etc/resolv.conf ]]; then
+    if [[ ! -e /etc/resolv.conf.pre-trustforge && -f /etc/resolv.conf ]]; then
         cp -L /etc/resolv.conf /etc/resolv.conf.pre-trustforge 2>/dev/null || true
     fi
     rm -f /etc/resolv.conf
@@ -1238,6 +1286,8 @@ stage_support_files() {
     local realm_src=""
     if [[ -f $DEPLOY_DIR/keycloak/trustforge-dev-realm.json ]]; then
         realm_src=$DEPLOY_DIR/keycloak/trustforge-dev-realm.json
+    elif [[ -f $root/deploy/bare-metal/keycloak/trustforge-dev-realm.json ]]; then
+        realm_src=$root/deploy/bare-metal/keycloak/trustforge-dev-realm.json
     elif [[ -f $root/TrustForge.Api/keycloak/trustforge-dev-realm.json ]]; then
         realm_src=$root/TrustForge.Api/keycloak/trustforge-dev-realm.json
     fi
@@ -1258,7 +1308,7 @@ stage_support_files() {
     else
         doc_src=$root
     fi
-    for f in BAREMETAL.md DEPLOYMENT.md OPERATIONS.md README.md SECURITY.md build.md CHANGELOG.md LICENSE; do
+    for f in BAREMETAL.md DEPLOYMENT.md OPERATIONS.md README.md SECURITY.md build.md CHANGELOG.md LICENSE CONSOLE.md; do
         if [[ -f $doc_src/$f ]]; then
             install -m 0644 -o root -g root "$doc_src/$f" "$APP_ROOT/docs/$f"
         elif [[ -f $root/docs/$f ]]; then
@@ -1301,17 +1351,93 @@ run_post_install_stack() {
             --admin-email "$ADMIN_EMAIL"
     fi
 
+    finish_https_setup
+}
+
+finish_https_setup() {
     if [[ $WITH_SELF_TLS -eq 1 ]]; then
         bash "$APP_ROOT/deploy/bare-metal/install-target-helper.sh" \
             --local --control-plane-secret ssh-local.json \
             --helper-path "$APP_ROOT/remote-helper/trustforge-certctl"
         local -a nginx_args=(--api-domain "$API_DOMAIN")
         [[ $WITH_LOCAL_OIDC -eq 1 ]] && nginx_args+=(--oidc-domain "$OIDC_DOMAIN")
+        if [[ $FREE_PORT_53 == 1 ]]; then
+            # Complete downloads before using the authoritative-only local DNS for OIDC.
+            apt-get -qq -y --no-install-recommends install nginx openssl curl python3
+            nginx_args+=(--packages-installed)
+            switch_host_resolver_to_local
+        fi
         bash "$APP_ROOT/deploy/bare-metal/setup-nginx-tls.sh" "${nginx_args[@]}"
+    else
+        switch_host_resolver_to_local
     fi
 }
 
+resume_oidc() {
+    require_root_and_systemd
+    require_ubuntu_2604
+    local kc=/opt/keycloak path
+    local issuer=https://id.trustforge.internal/realms/trustforge-dev
+    local discovery=/realms/trustforge-dev/.well-known/openid-configuration
+    API_DOMAIN=api.trustforge.internal
+    OIDC_DOMAIN=id.trustforge.internal
+    WITH_LOCAL_OIDC=1
+    WITH_SELF_TLS=1
+    FREE_PORT_53=1
+    export DEBIAN_FRONTEND=noninteractive
+
+    [[ -s $STATE_FILE && -s $SECRETS_DIR/oidc-credentials.env &&
+       -s $kc/data/import/trustforge-dev-realm.json &&
+       $(systemctl show -p User --value keycloak.service) == keycloak ]] ||
+        die "missing local Keycloak installation or recorded TrustForge state."
+    grep -Fxq "Authentication__Authority=$issuer" "$ENV_FILE" ||
+        die "this recovery command requires the default local OIDC issuer."
+    [[ ! -e /etc/nginx/sites-available/trustforge-api.conf && ! -e /etc/nginx/sites-available/trustforge-oidc.conf ]] ||
+        die "HTTPS setup has already started; refusing to register services twice."
+    local scripts=$APP_ROOT/deploy/bare-metal helper
+    for helper in common.sh setup-oidc.sh setup-nginx-tls.sh; do
+        [[ -s $SCRIPT_DIR/$helper ]] || die "missing $helper beside install.sh"
+    done
+    systemctl is-active --quiet step-ca.service || die "step-ca is not running."
+    curl -fsS --max-time 5 http://127.0.0.1:5000/health/ready >/dev/null ||
+        die "TrustForge API is not ready."
+    for path in "$kc" "$kc/data" "$kc/data/h2" "$kc/data/import"; do
+        [[ ! -L $path ]] || die "unexpected symlink at $path"
+    done
+    log "repairing local Keycloak data directory permissions"
+    systemctl stop keycloak.service
+    install -d -m 0750 -o keycloak -g keycloak "$kc/data" "$kc/data/h2" "$kc/data/import"
+    runuser -u keycloak -- test -w "$kc/data/h2" || die "Keycloak cannot write to $kc/data/h2"
+    systemctl reset-failed keycloak.service || true
+    systemctl start keycloak.service
+    wait_for "Keycloak realm" 90 curl -fsS --max-time 5 "http://127.0.0.1:8280$discovery" ||
+        die "Keycloak did not start; inspect journalctl -u keycloak -n 60 --no-pager"
+    ok "Keycloak realm ready"
+    for helper in common.sh setup-oidc.sh setup-nginx-tls.sh; do
+        if [[ ! $SCRIPT_DIR/$helper -ef $scripts/$helper ]]; then
+            install -m 0755 -o root -g root "$SCRIPT_DIR/$helper" "$scripts/$helper"
+        fi
+    done
+    # shellcheck source=/dev/null
+    . "$scripts/common.sh"
+    tf_setup_console_users 8280 "$ENV_FILE"
+    systemctl restart trustforge
+    wait_for "TrustForge API" 40 curl -fsS --max-time 5 http://127.0.0.1:5000/health/ready ||
+        die "TrustForge did not restart after configuring console permissions."
+    finish_https_setup
+    curl -fsS --max-time 10 "$issuer/.well-known/openid-configuration" >/dev/null ||
+        die "OIDC discovery over HTTPS failed."
+    curl -fsS --max-time 10 "https://$API_DOMAIN/health/ready" >/dev/null ||
+        die "TrustForge readiness over HTTPS failed."
+    ok "HTTPS ready at https://$API_DOMAIN and https://$OIDC_DOMAIN"
+}
+
 main() {
+    if [[ ${1:-} == --resume-oidc ]]; then
+        [[ $# == 1 ]] || die "use --resume-oidc alone."
+        resume_oidc
+        return 0
+    fi
     parse_args "$@"
 
     # Deliberately before require_root_and_systemd and before any $INSTALL_LOG exists: judging a
@@ -1333,6 +1459,10 @@ main() {
     fi
 
     select_install_mode
+    if [[ $RESUME_CONFIG -eq 1 ]]; then
+        [[ $INSTALL_MODE == package-file && $SKIP_POSTGRES == 0 && -z $DB_PASSWORD_FILE && $RESEED_DNS == 0 ]] ||
+            die "--resume-config needs the original --package-file and the recorded local database credentials."
+    fi
     if [[ $INSTALL_MODE == source ]]; then
         resolve_library_dir
     fi
@@ -1376,7 +1506,9 @@ main() {
     reseed_dns_config
 
     local release_id
-    if [[ $INSTALL_MODE == source ]]; then
+    if [[ $RESUME_CONFIG == 1 ]]; then
+        release_id=$(basename "$(readlink -f "$APP_ROOT/app/current")")
+    elif [[ $INSTALL_MODE == source ]]; then
         release_id="$(git -C "$SOURCE_ROOT" rev-parse --short HEAD 2>/dev/null || printf 'local')-$(date +%Y%m%d%H%M%S)"
     else
         # The timestamp suffix is kept even though the version and SHA are known: re-installing the
@@ -1385,14 +1517,20 @@ main() {
     fi
 
     log "installing TrustForge $release_id; build and service output append to $INSTALL_LOG"
-    ensure_apt_prerequisites
-    install_postgres_repo
-    install_libmsquic
-    install_dotnet_runtime
-    if [[ $INSTALL_MODE == source ]]; then
-        build_and_stage_release "$release_id"
+    if [[ $RESUME_CONFIG == 1 ]]; then
+        DEPLOY_DIR=$SCRIPT_DIR
+        export DEBIAN_FRONTEND=noninteractive
+        log "resuming $release_id with the corrected deployment scripts"
     else
-        stage_package_release "$release_id"
+        ensure_apt_prerequisites
+        install_postgres_repo
+        install_libmsquic
+        install_dotnet_runtime
+        if [[ $INSTALL_MODE == source ]]; then
+            build_and_stage_release "$release_id"
+        else
+            stage_package_release "$release_id"
+        fi
     fi
     stage_support_files
     create_service_account
@@ -1425,7 +1563,6 @@ main() {
     free_port_53_stub
     install_unit
     verify_runtime
-    switch_host_resolver_to_local
     write_state "$release_id"
     prune_releases
 
@@ -1433,7 +1570,7 @@ main() {
 
     log "TrustForge is running. DNS console 127.0.0.1:$DNS_UI_PORT, API 127.0.0.1:$API_PORT."
     if [[ $WITH_SELF_TLS -eq 1 ]]; then
-        log "HTTPS API endpoint: https://${API_DOMAIN} (auto-renewing via TrustForge)."
+        log "管理后台 https://${API_DOMAIN}/ （使用本地平台账号登录）"
     fi
     log "See $APP_ROOT/docs/BAREMETAL.md and $APP_ROOT/docs/OPERATIONS.md for operations and verification."
 }

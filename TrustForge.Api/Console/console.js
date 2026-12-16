@@ -1,0 +1,244 @@
+'use strict';
+const $ = s => document.querySelector(s);
+const esc = x => String(x ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const roles={PlatformAdmin:'平台管理员',CertificateOperator:'证书操作员',Auditor:'审计员'};
+const pages={
+ home:['工作台','查看证书有效期与最近的签发任务','M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z'],
+ cert:['证书管理','申请和部署证书，下载公开证书或完整证书链','M5 20H3V3h18v17h-2M7 7h10M8 11h8M9 16a3 3 0 1 0 6 0 3 3 0 1 0-6 0M10 19v4l2-1 2 1v-4'],
+ renew:['自动续期','按服务设置到期前的提前量，关闭后仍可手动申请','M3 11a9 9 0 0 1 16-5l2 3M21 4v5h-5M21 13a9 9 0 0 1-16 5l-2-3M3 20v-5h5'],
+ jobs:['签发任务','最近 80 条手动申请与自动续期任务','M7 5H4v16h16V5h-3M8 3h8v4H8zM8 11h8M8 16h6'],
+ dns:['DNS 管理','管理授权区域的 A、AAAA、CNAME 和 TXT 记录','M2 12a10 10 0 1 0 20 0 10 10 0 1 0-20 0M2 12h20M12 2q-9 10 0 20 9-10 0-20'],
+ server:['服务器管理','管理 SSH 部署目标与服务，检查连接和部署配置','M3 3h18v7H3zM3 14h18v7H3zM7 6h1M7 17h1'],
+ users:['用户与权限','管理本地身份服务中的用户和平台角色','M5 8a4 4 0 1 0 8 0 4 4 0 1 0-8 0M2 21v-2q0-5 7-5t7 5v2M16 4q6 4 0 8M18 15q4 1 4 6']
+};
+const states={Queued:'排队中',Connecting:'连接中',GeneratingCsr:'生成请求',CreatingOrder:'创建订单',AwaitingChallenge:'验证域名',Signing:'签发中',Staging:'准备部署',Activating:'启用中',Verifying:'验证中',Succeeded:'已完成',Failed:'失败',FailedRolledBack:'已回滚',RollbackFailed:'回滚失败',Cancelled:'已取消'};
+let session,refreshing,model,services=[],certs=[],jobs=[],admin,operator,page='home',zone='',records=[],users=[],offset=0,query='',epoch=0,poll,timer;
+const icon=k=>'<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="'+pages[k][2]+'"/></svg>';
+const btn=(a,label,id='',style='link')=>'<button type="button" class="'+style+'" data-action="'+a+'" data-id="'+esc(id)+'">'+esc(label)+'</button>';
+const tag=(label,tone='')=>'<span class="tag '+tone+'">'+esc(label)+'</span>';
+const date=x=>x?new Date(x).toLocaleString('zh-CN',{hour12:false}):'—';
+const field=(key,label,value='',type='text',attrs='required')=>'<label>'+label+'<input name="'+key+'" type="'+type+'" value="'+esc(value)+'" '+attrs+'></label>';
+const select=(key,label,options,current)=>'<label>'+label+'<select required name="'+key+'">'+Object.entries(options).map(([v,t])=>'<option value="'+esc(v)+'" '+(v===current?'selected':'')+'>'+esc(t)+'</option>').join('')+'</select></label>';
+const table=(title,head,rows,tools='',empty='暂无数据')=>'<section class="panel"><div class="bar"><h2>'+esc(title)+'</h2>'+tools+'</div><div class="scroll"><table><thead><tr>'+head.split('|').map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+rows.join('')+'</tbody></table></div>'+(!rows.length?'<div class="empty">'+esc(empty)+'</div>':'')+'</section>';
+const row=(...cells)=>'<tr>'+cells.map(c=>'<td class="wrap">'+c+'</td>').join('')+'</tr>';
+const nameOf=s=>'<strong>'+esc(s.name)+'</strong><small>'+esc(s.sans.join(' · '))+'</small>';
+function toast(text){clearTimeout(timer);$('#toast').textContent=text;$('#toast').hidden=false;timer=setTimeout(()=>$('#toast').hidden=true,5000)}
+function reset(){
+ epoch++;clearTimeout(poll);session=null;model=null;services=[];jobs=[];certs=[];records=[];users=[];page='home';zone='';query='';offset=0;
+ $('dialog').close();$('#fields').replaceChildren();$('#content').replaceChildren();$('#app').hidden=true;$('#login').hidden=false;
+}
+async function login(body){
+ const r=await fetch('/api/v1/session',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+ if(!r.ok)throw Error(r.status===401?'账号或密码错误，或登录已过期':r.status===429?'登录过于频繁，请稍后再试':'本地身份服务连接失败');
+ if(body.logout)return;
+ const t=await r.json();return {...t,until:Date.now()+1000*(t.seconds-30)};
+}
+async function api(path,method='GET',data,key){
+ if(!session)throw Error('请先登录');
+ const current=session;
+ if(current.until<Date.now()){
+  refreshing??=login({refreshToken:current.refresh}).finally(()=>refreshing=null);
+  try{const t=await refreshing;if(session===current)session=t}
+  catch(e){if(session===current)reset();throw e}
+ }
+ const token=session?.access;
+ if(!token)throw Error('登录已过期');
+ const headers={Authorization:'Bearer '+token};
+ if(data)headers['Content-Type']='application/json';
+ if(key)headers['Idempotency-Key']=key;
+ const r=await fetch('/api/v1/'+path,{method,headers,body:data?JSON.stringify(data):undefined,cache:'no-store'});
+ if(token!==session?.access)throw Error('登录状态已变更');
+ if(r.status===401){reset();throw Error('登录已过期，请重新登录')}
+ if(!r.ok){
+  const p=await r.json().catch(()=>({}));
+  throw Error(({service_job_active:'该服务已有任务正在执行',no_active_certificate:'没有可吊销的证书',certificate_fingerprint_mismatch:'当前证书与所选证书不一致，请刷新后重试',service_disabled:'该服务已停用',certificate_material_missing:'找不到已签发的证书文件'})[p.error]||p.error||p.detail||
+   (p.errors&&Object.values(p.errors).flat().join(' '))||({403:'当前账号没有操作权限',404:'未找到对应资源',409:'资源状态已改变，请刷新'})[r.status]||'请求失败 '+r.status);
+ }
+ if(r.status===204)return;
+ return path.includes('/pem?')?r.blob():r.json();
+}
+$('#signin').onsubmit=async e=>{
+ e.preventDefault();const f=e.target;f.querySelector('button').disabled=true;f.querySelector('output').textContent='';
+ try{session=await login(Object.fromEntries(new FormData(f)));f.dataset.user=f.elements.username.value;f.reset();await load()}
+ catch(err){reset();f.querySelector('output').textContent=err.message}
+ finally{f.querySelector('button').disabled=false}
+};
+$('#logout').onclick=()=>{const refreshToken=session?.refresh;reset();if(refreshToken)login({refreshToken,logout:true}).catch(()=>{})};
+$('#menu').onclick=()=>$('aside').classList.toggle('open');
+$('#reload').onclick=()=>load().catch(e=>toast(e.message));
+function nav(){
+ $('nav').innerHTML=Object.keys(pages).filter(k=>admin||!['dns','users'].includes(k)).map(k=>
+  (k==='cert'?'<small>证书服务</small>':k===(admin?'dns':'server')?'<small>基础设施</small>':'')+
+  '<button data-action="go" data-id="'+k+'" class="'+(page===k?'active':'')+'">'+icon(k)+pages[k][0]+'</button>').join('');
+ $('#account').textContent=model.name||$('#signin').dataset.user||model.subject;
+ $('#role').textContent=model.roles.map(r=>roles[r]).filter(Boolean).join(' · ');
+ $('#crumb').textContent=$('#title').textContent=pages[page][0];$('#subtitle').textContent=pages[page][1];
+}
+async function load(){
+ const id=++epoch;clearTimeout(poll);
+ const m=await api('console');if(id!==epoch)return;
+ model=m;({services,certificates:certs,jobs}=m.inventory);admin=m.roles.includes('PlatformAdmin');operator=admin||m.roles.includes('CertificateOperator');
+ if(!admin&&['users','dns'].includes(page))page='home';
+ $('#app').hidden=false;$('#login').hidden=true;nav();
+ $('#actions').innerHTML='';$('#content').innerHTML='<div class="empty">正在加载…</div>';
+ try{
+  if(page==='dns'){
+   if(!m.zones.includes(zone))zone=m.zones[0];
+   const list=zone?await api('admin/dns?zone='+encodeURIComponent(zone)):[];if(id!==epoch)return;records=list;
+  }
+  if(page==='users'){
+   const list=await api('admin/users?offset='+offset+'&search='+encodeURIComponent(query));if(id!==epoch)return;users=list;
+  }
+  render();
+  if(['home','jobs','cert'].includes(page)&&jobs.some(j=>!j.finishedAt))
+   poll=setTimeout(()=>{if(!$('dialog').open)load().catch(e=>toast(e.message))},4500);
+ }catch(e){if(id===epoch)$('#content').textContent=e.message;throw e}
+}
+function certStatus(c){
+ if(!c)return ['未签发',''];
+ if(c.revocation)return c.revocation==='Revoked'?['已吊销','bad']:['吊销处理中','warn'];
+ const t=Date.parse(c.certificateNotAfter)-Date.now();
+ if(!Number.isFinite(t))return ['未知',''];
+ return t<=0?['已过期','bad']:t<8*3600000?['不足 8 小时','warn']:['有效','good'];
+}
+function render(){
+ const main=$('#content'), actions=$('#actions');
+ let html=!model.worker&&['home','cert','renew'].includes(page)?'<div class="notice">证书任务处理器未启用，新任务将等待处理。</div>':'';
+ const search='<input id="filter" type="search" placeholder="搜索名称、域名或地址" aria-label="筛选列表">';
+ if(['home','cert'].includes(page)){
+  if(operator)actions.innerHTML=btn('issue','＋ 申请证书','','primary');
+  if(page==='home'){
+   const risks=certs.filter(c=>certStatus(c)[1]!=='good').length;
+   html+='<div class="metrics">'+[['server','托管服务',services.length,'按部署目标统计'],['cert','已部署证书',certs.length,'当前部署版本'],['renew','自动续期',services.filter(s=>s.enabled&&s.renewalEnabled).length,'已启用的服务'],['jobs','需要关注',risks,'临近到期、过期或吊销']].map(([k,t,n,h])=>'<div class="metric">'+icon(k)+t+'<b>'+n+'</b><small>'+h+'</small></div>').join('')+'</div>';
+  }
+  const list=services.map(s=>[s,certs.find(c=>c.serviceId===s.id)]).sort((a,b)=>(Date.parse(a[1]?.certificateNotAfter)||0)-(Date.parse(b[1]?.certificateNotAfter)||0));
+  html+=table(page==='home'?'证书概况':'全部证书','服务 / 域名|状态|到期时间|自动续期|操作',(page==='home'?list.slice(0,5):list).map(([s,c])=>
+   row(nameOf(s),tag(...certStatus(c)),date(c?.certificateNotAfter),s.enabled&&s.renewalEnabled?'已开启':'已关闭',
+    (c?btn('details','详情',s.id)+btn('download','下载',c.jobId):'')+(operator&&s.enabled?btn('issue',c?'重新申请':'申请',s.id):'')+
+    (admin&&c&&!c.revocation?btn('revoke','吊销',s.id,'link danger'):''))),page==='home'?btn('go','全部证书 →','cert'):search,'暂无托管服务，请先在服务器管理中登记服务');
+ }
+ if(['home','jobs'].includes(page))html+=table('签发任务','服务|开始时间|进度|任务编号',(page==='home'?jobs.slice(0,4):jobs).map(j=>row(
+  esc(services.find(s=>s.id===j.serviceId)?.name||j.serviceId),date(j.createdAt),tag(states[j.state]||j.state,!j.finishedAt?'warn':j.state==='Succeeded'?'good':'bad')+
+  '<small>'+esc(j.failureStage)+' '+esc(j.failureSummary)+'</small>',esc(j.id))),page==='home'?btn('go','全部任务 →','jobs'):search);
+ if(page==='renew')html+=table('续期策略','服务|服务状态|自动续期|提前时间|操作',services.map(s=>row(nameOf(s),s.enabled?'运行中':'已停用',tag(s.renewalEnabled?'已开启':'已关闭',s.renewalEnabled?'good':''),minutes(s)+' 分钟',operator?btn('settings','调整策略',s.id):'只读')),search);
+ if(page==='server'){
+  actions.innerHTML=operator?btn('create','＋ 登记服务','','primary'):'';
+  html+=table('部署目标','服务 / 域名|SSH 地址|负责人 / 环境|状态|操作',services.map(s=>row(nameOf(s),esc(s.host)+':'+s.port,esc(s.owner)+'<small>'+esc(s.environment)+'</small>',tag(s.enabled?'已启用':'已停用',s.enabled?'good':''),btn('config','部署配置',s.id)+(operator?btn('connect','检查连接',s.id)+btn('settings','设置',s.id):''))),search);
+ }
+ if(page==='dns'){
+  actions.innerHTML=zone?btn('add','＋ 新增记录','','primary'):'';
+  html+=table(zone||'未配置授权区域','域名|类型|记录值|TTL（秒）|操作',records.map((r,i)=>row(esc(r.name),tag(r.type),esc(r.value),r.ttl,r.locked?'受保护':btn('update','编辑',i)+btn('delete','删除',i,'link danger'))),'<select id="zone" aria-label="解析区域">'+model.zones.map(z=>'<option '+(z===zone?'selected':'')+'>'+esc(z)+'</option>').join('')+'</select>'+search);
+ }
+ if(page==='users'){
+  actions.innerHTML=btn('newuser','＋ 新增用户','','primary');
+  html+=table('平台账号','用户名|状态|直接分配的角色|操作',users.rows.map(u=>row(esc(u.username),tag(u.enabled?'已启用':'已停用',u.enabled?'good':''),u.roles.map(r=>tag(roles[r])).join(' ')||'未分配',
+   u.id===model.subject?'当前账号':btn('grant','调整角色',u.id)+btn('toggle',u.enabled?'停用':'启用',u.id))),'<form id="lookup"><input name="q" placeholder="搜索用户" value="'+esc(query)+'"><button>查询</button></form>')+
+   '<div class="end">'+(offset?btn('prev','上一页'):'')+(users.more?btn('next','下一页'):'')+'</div>';
+  html+='<p>平台管理员可管理全部功能。证书操作员可管理服务器、签发和续期。审计员可查看服务、任务并下载公开证书。角色变更在访问令牌更新后生效。</p>';
+ }
+ main.innerHTML=html;
+ if($('#filter'))$('#filter').oninput=e=>main.querySelectorAll('tbody tr').forEach(tr=>tr.hidden=!tr.textContent.toLowerCase().includes(e.target.value.toLowerCase()));
+ if($('#zone'))$('#zone').onchange=e=>{zone=e.target.value;$('#reload').click()};
+ if($('#lookup'))$('#lookup').onsubmit=e=>{e.preventDefault();query=e.target.elements.q.value;offset=0;$('#reload').click()};
+}
+function minutes(s){
+ const [h,m]=s.renewalLeadTime.split(':');const parts=h.split('.');
+ return (parts.length===2?Number(parts[0])*1440:0)+Number(parts.at(-1))*60+Number(m);
+}
+function modal(title,html,submit,run){
+ const dialog=$('dialog'),form=$('#edit'),save=$('#save');
+ clearTimeout(poll);form.querySelector('h2').textContent=title;$('#fields').innerHTML=html;
+ form.querySelector('output').textContent='';save.hidden=!run;save.textContent=submit||'';$('#cancel').textContent=run?'取消':'关闭';
+ form.onsubmit=async e=>{
+  e.preventDefault();if(!run||save.disabled)return;
+  save.disabled=true;$('#cancel').disabled=$('#close').disabled=true;
+  try{
+   const message=await run(Object.fromEntries(new FormData(form)));
+   dialog.close();toast(message||'已保存');await load().catch(e=>toast(e.message));
+  }catch(err){form.querySelector('output').textContent=err.message;if(!dialog.open)toast(err.message)}
+  finally{save.disabled=false;$('#close').disabled=$('#cancel').disabled=false}
+ };
+ dialog.oncancel=e=>{if(save.disabled)e.preventDefault()};
+ dialog.onclose=()=>{$('#fields').replaceChildren();form.onsubmit=null;if(!save.disabled&&session&&jobs.some(j=>!j.finishedAt))$('#reload').click()};
+ dialog.showModal();
+}
+$('#cancel').onclick=$('#close').onclick=()=>$('dialog').close();
+function serviceForm(){
+ const fields=[['name','服务名称'],['host','主机名或 IP'],['port','SSH 端口',22,'number'],['owner','负责人'],['environment','环境','production'],['sans','域名（逗号分隔）'],['hostKeyFingerprint','SSH 主机指纹（SHA256）'],['sshCredentialRef','SSH 凭据引用','secret://file//etc/trustforge/secrets/'],['base','部署路径（指向 current）','/etc/nginx/trustforge/site/current'],['reloadActionId','重载动作','nginx-reload'],['healthCheckId','健康检查','tls-health-443'],['fileOwner','私钥属主','root'],['fileGroup','私钥属组','root']];
+ modal('登记服务','<p>先在目标主机安装部署助手。登记后下载部署配置，放入目标主机再检查连接。</p><div class="grid">'+fields.map(f=>field(...f)).join('')+'</div>','登记服务',async d=>{
+  const base=d.base.replace(/\/$/,'');delete d.base;
+  const s=await api('services','POST',{...d,port:+d.port,sans:d.sans.split(/[,，]/).map(v=>v.trim()),profileId:'11111111-1111-1111-1111-111111111111',certificatePath:base+'/certificate.pem',chainPath:base+'/chain.pem',privateKeyPath:base+'/private-key.pem',remoteHelperId:'trustforge-certctl-v1',fileMode:'0600',renewalEnabled:true,renewalLeadTime:'08:00:00'});
+  return s.name+' 已登记，请下载部署配置并检查连接';
+ });
+}
+function saveFile(blob,name){
+ const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),10000);
+}
+async function act(a,id){
+ const s=services.find(v=>v.id===id),c=certs.find(v=>v.serviceId===id),u=users.rows?.find(v=>v.id===id);
+ const path='services/'+id;
+ if(a==='go'){page=id;$('aside').classList.remove('open');window.scrollTo(0,0);return load()}
+ if(a==='create')return serviceForm();
+ if(a==='connect'){
+  toast('正在连接目标服务器…');const r=await api(path+'/connection-test','POST');
+  return toast(r.success?'SSH 和部署配置检查通过':r.error||'连接失败');
+ }
+ if(a==='settings')return modal('服务与续期设置',nameOf(s)+select('enabled','服务',{yes:'启用',no:'停用'},s.enabled?'yes':'no')+
+  select('renew','自动续期',{yes:'开启',no:'关闭'},s.renewalEnabled?'yes':'no')+field('lead','到期前多久开始续期（分钟）',minutes(s),'number','required min="1" max="525600"')+'<p>提前时间应小于证书寿命。停用服务将阻止新申请和自动续期，已运行的任务不会中止。</p>','保存',async d=>{
+   await api(path+'/settings','PUT',{enabled:d.enabled==='yes',renewalEnabled:d.renew==='yes',leadMinutes:+d.lead});
+  });
+ if(a==='config'){
+  const file=id.replaceAll('-','')+'.json';
+  const json=JSON.stringify(s,['certificatePath','chainPath','privateKeyPath','fileOwner','fileGroup','fileMode','remoteHelperId','reloadActionId','healthCheckId'],2);
+  return modal('部署配置',nameOf(s)+'<p>在目标服务器上将文件保存为以下路径，由 root 持有，权限 0600。</p><pre>/etc/trustforge/services/'+file+'</pre><pre>'+esc(json)+'</pre>','下载配置',()=>{
+   saveFile(new Blob([json]),file);return '已生成部署配置';
+  });
+ }
+ if(a==='issue'){
+  const list=services.filter(x=>x.enabled);if(!list.length)return toast('请先登记并启用服务');
+  const key=crypto.randomUUID();
+  return modal('申请并部署证书',select('service','目标服务',Object.fromEntries(list.map(x=>[x.id,x.name+' · '+x.sans.join(', ')])),id)+
+   '<p>申请通过后将替换目标服务当前使用的证书并执行重载。私钥在目标服务器生成并保留。</p>','确认申请',async d=>{
+    await api('services/'+d.service+'/certificate-jobs','POST',null,key);page='jobs';return '签发任务已提交';
+   });
+ }
+ if(a==='details')return modal('当前证书',nameOf(s)+'<pre>部署时间　'+date(c.activatedAt)+'\n到期时间　'+date(c.certificateNotAfter)+'\nSHA-256\n'+esc(c.fingerprint)+'</pre>'+tag(...certStatus(c)));
+ if(a==='download')return modal('下载公开证书',select('type','PEM 文件',{leaf:'仅服务器证书',fullchain:'完整证书链'})+'<p>下载内容不包含私钥。</p>','下载',async d=>{
+  saveFile(await api('certificate-jobs/'+id+'/pem?chain='+(d.type==='fullchain')),id+'-'+d.type+'.pem');return '下载已开始';
+ });
+ if(a==='revoke'){
+  const key=crypto.randomUUID();
+  return modal('吊销当前证书',nameOf(s)+'<pre>'+esc(c.fingerprint)+'</pre><p class="danger">吊销不可撤销，可能导致 HTTPS 访问中断。自动续期设置将保留。</p>'+
+   select('reason','吊销原因',{KeyCompromise:'私钥泄露',Superseded:'已被替换',CessationOfOperation:'停止使用',AffiliationChanged:'归属变更',Unspecified:'其他'},'Unspecified')+field('confirm','请输入服务名称确认'),'确认吊销',async d=>{
+    if(d.confirm!==s.name)throw Error('服务名称不匹配');
+    const r=await api(path+'/revocations','POST',{reason:d.reason,expectedJobId:c.jobId},key);
+    return r.revocation.state==='Revoked'?'证书已吊销':'吊销处理中，请稍后刷新';
+   });
+ }
+ if(['add','update','delete'].includes(a)){
+  const r=records[+id]||{},add=a==='add',del=a==='delete';
+  const host=add?'':r.name===zone?'@':r.name.slice(0,-zone.length-1);
+  return modal(({add:'新增',update:'编辑',delete:'删除'})[a]+' DNS 记录','<p>区域　'+esc(zone)+'</p>'+
+   (add?field('host','主机记录（根域名填 @）')+select('type','类型',{A:'A',AAAA:'AAAA',CNAME:'CNAME',TXT:'TXT'}):'<h3>'+esc(r.name)+' · '+esc(r.type)+'</h3>')+
+   (del?'<pre>'+esc(r.value)+'</pre><p class="danger">删除后该记录将不再提供解析。</p>':field('value','记录值',r.value)+field('ttl','TTL（秒）',r.ttl??300,'number','required min="1"')),
+   del?'确认删除':'保存',async d=>{
+    const h=d.host||host;
+    await api('admin/dns','POST',{zone,name:add?(h==='@'?zone:h+'.'+zone):r.name,type:d.type||r.type,value:d.value??r.value,previous:r.value,ttl:+(d.ttl||r.ttl),action:a});return 'DNS 记录已更新';
+   });
+ }
+ if(a==='next'||a==='prev'){offset+=a==='next'?20:-20;return load()}
+ if(a==='newuser')return modal('新增本地用户',field('username','用户名')+field('email','内网邮箱','','email')+field('password','密码（至少 12 位）','','password','required minlength="12" autocomplete="new-password"')+select('role','角色',roles,'Auditor'),'创建',async d=>{await api('admin/users','POST',d);offset=0;query='';return '用户已创建'});
+ if(a==='grant'||a==='toggle'){
+  const grant=a==='grant';
+  return modal(grant?'调整角色':u.enabled?'停用用户':'启用用户','<strong>'+esc(u.username)+'</strong>'+(grant?select('role','选择操作',Object.fromEntries(Object.entries(roles).map(([key,title])=>[key,(u.roles.includes(key)?'移除':'授予')+' · '+title])),'Auditor'):'<p>已签发的访问令牌在到期前仍可能有效。</p>'),'确认',async d=>{
+   await api('admin/users/'+id,'PUT',grant?{role:d.role,grant:!u.roles.includes(d.role)}:{enabled:!u.enabled});return '账号权限已更新';
+  });
+ }
+}
+$('#app').onclick=async e=>{
+ const b=e.target.closest('[data-action]');if(!b)return;
+ b.disabled=true;
+ try{await act(b.dataset.action,b.dataset.id)}
+ catch(err){toast(err.message)}
+ finally{b.disabled=false}
+};
