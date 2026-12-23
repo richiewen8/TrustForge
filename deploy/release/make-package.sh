@@ -268,8 +268,12 @@ which it resolves relative to the package root."
     # as in the index means a published release is installable even if the index regresses.
     chmod 0755 "$stage/$top/deploy/bare-metal/install.sh"
     install -m 0755 "$REPO_ROOT/deploy/upgrade-console.sh" "$stage/$top/deploy/upgrade-console.sh"
+    install -m 0755 "$REPO_ROOT/deploy/upgrade-identity.sh" "$stage/$top/deploy/upgrade-identity.sh"
+    install -m 0755 "$REPO_ROOT/deploy/upgrade-renewal.sh" "$stage/$top/deploy/upgrade-renewal.sh"
     install -m 0755 "$REPO_ROOT/deploy/bare-metal/enroll-server.py" "$stage/$top/deploy/bare-metal/enroll-server.py"
     install -m 0755 "$REPO_ROOT/deploy/bare-metal/https-check.py" "$stage/$top/deploy/bare-metal/https-check.py"
+    install -m 0755 "$REPO_ROOT/deploy/bare-metal/stalwart-tls.sh" "$stage/$top/deploy/bare-metal/stalwart-tls.sh"
+    install -m 0755 "$REPO_ROOT/deploy/bare-metal/recover-login-tls.sh" "$stage/$top/deploy/bare-metal/recover-login-tls.sh"
     chmod 0644 "$stage/$top/deploy/bare-metal/trustforge.service"
     chmod 0644 "$stage/$top/deploy/bare-metal/trustforge.env.example"
 
@@ -310,6 +314,10 @@ which it resolves relative to the package root."
     done
 
     install -m 0644 "$REPO_ROOT/deploy/CONSOLE.md" "$stage/$top/docs/CONSOLE.md"
+    install -m 0644 "$REPO_ROOT/IDENTITY.md" "$stage/$top/docs/IDENTITY.md"
+    install -m 0644 "$REPO_ROOT/TrustForge.Api/keycloak/trustforge-web.json" "$stage/$top/deploy/bare-metal/keycloak/trustforge-web.json"
+    install -m 0755 "$REPO_ROOT/deploy/bare-metal/setup-identity.py" "$stage/$top/deploy/bare-metal/setup-identity.py"
+    install -m 0755 "$REPO_ROOT/deploy/bare-metal/connect-dns-sso.py" "$stage/$top/deploy/bare-metal/connect-dns-sso.py"
     install -m 0644 "$REPO_ROOT/docs/nextcloud-10.0.0.13.md" "$stage/$top/docs/"
     install -m 0755 "$REPO_ROOT/docs/nextcloud-13.sh" "$stage/$top/docs/"
     bash -n "$stage/$top/docs/nextcloud-13.sh"

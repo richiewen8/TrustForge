@@ -9,7 +9,7 @@ const pages={
  jobs:['签发任务','最近 80 条手动申请与自动续期任务','M7 5H4v16h16V5h-3M8 3h8v4H8zM8 11h8M8 16h6'],
  dns:['DNS 管理','管理授权区域的 A、AAAA、CNAME 和 TXT 记录','M2 12a10 10 0 1 0 20 0 10 10 0 1 0-20 0M2 12h20M12 2q-9 10 0 20 9-10 0-20'],
  server:['服务器管理','管理 SSH 部署目标与服务，检查连接和部署配置','M3 3h18v7H3zM3 14h18v7H3zM7 6h1M7 17h1'],
- users:['用户与权限','管理本地身份服务中的用户和平台角色','M5 8a4 4 0 1 0 8 0 4 4 0 1 0-8 0M2 21v-2q0-5 7-5t7 5v2M16 4q6 4 0 8M18 15q4 1 4 6']
+ users:['统一身份管理','管理 Keycloak 用户、用户组和应用访问权限','M5 8a4 4 0 1 0 8 0 4 4 0 1 0-8 0M2 21v-2q0-5 7-5t7 5v2M16 4q6 4 0 8M18 15q4 1 4 6']
 };
 const states={Queued:'排队中',Connecting:'连接中',GeneratingCsr:'生成请求',CreatingOrder:'创建订单',AwaitingChallenge:'验证域名',Signing:'签发中',Staging:'准备部署',Activating:'启用中',Verifying:'验证中',Succeeded:'已完成',Failed:'失败',FailedRolledBack:'已回滚',RollbackFailed:'回滚失败',Cancelled:'已取消'};
 let session,refreshing,model,services=[],certs=[],jobs=[],admin,operator,page='home',zone='',records=[],users=[],offset=0,query='',epoch=0,poll,timer;
@@ -31,13 +31,13 @@ async function login(body){
  const r=await fetch('/api/v1/session',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
  if(!r.ok)throw Error(r.status===401?'账号或密码错误，或登录已过期':r.status===429?'登录过于频繁，请稍后再试':'本地身份服务连接失败');
  if(body.logout)return;
- const t=await r.json();return {...t,until:Date.now()+1000*(t.seconds-30)};
+ const t=await r.json();return {...t,sso:!!body.sso,until:Date.now()+1000*(t.seconds-30)};
 }
 async function api(path,method='GET',data,key){
  if(!session)throw Error('请先登录');
  const current=session;
  if(current.until<Date.now()){
-  refreshing??=login({refreshToken:current.refresh}).finally(()=>refreshing=null);
+  refreshing??=login({refreshToken:current.refresh,sso:current.sso}).finally(()=>refreshing=null);
   try{const t=await refreshing;if(session===current)session=t}
   catch(e){if(session===current)reset();throw e}
  }
@@ -63,7 +63,53 @@ $('#signin').onsubmit=async e=>{
  catch(err){reset();f.querySelector('output').textContent=err.message}
  finally{f.querySelector('button').disabled=false}
 };
-$('#logout').onclick=()=>{const refreshToken=session?.refresh;reset();if(refreshToken)login({refreshToken,logout:true}).catch(()=>{})};
+$('#logout').onclick=()=>{const {refresh:refreshToken,sso}=session;reset();if(refreshToken)login({refreshToken,sso,logout:true}).catch(()=>{})};
+
+async function configureSso(){
+ const params=new URLSearchParams(location.hash.slice(1));
+ const callback=params.has('code')||params.has('error');
+ const button=$('#sso'),form=$('#signin'),key='trustforge.pkce';
+ const fail=message=>{form.querySelector('output').textContent=message};
+ if(callback){
+  history.replaceState(null,'',location.pathname);
+  form.querySelector('button').disabled=true;
+ }
+ try{
+  const saved=callback?sessionStorage.getItem(key):null;
+  if(callback)sessionStorage.removeItem(key);
+  const response=await fetch('/api/v1/session/sso',{cache:'no-store'});
+  if(response.status===204&&!callback)return;
+  if(response.status!==200)throw Error();
+  const {issuer,redirect,clientId}=await response.json();
+  if(redirect!==location.origin+'/'||!crypto.subtle){
+   fail('单点登录请使用 '+redirect);
+   return;
+  }
+  button.hidden=false;
+  button.onclick=async()=>{
+   try{
+    const encode=bytes=>btoa(String.fromCharCode(...bytes)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+    const random=()=>encode(crypto.getRandomValues(new Uint8Array(32)));
+    const state=random(),verifier=random();
+    const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier));
+    sessionStorage.setItem(key,JSON.stringify({state,verifier,issuer,expires:Date.now()+600000}));
+    const query=new URLSearchParams({client_id:clientId,redirect_uri:redirect,response_type:'code',
+     response_mode:'fragment',scope:'openid',state,code_challenge_method:'S256',code_challenge:encode(new Uint8Array(digest))});
+    location.assign(issuer+'/protocol/openid-connect/auth?'+query);
+   }catch{fail('无法启动单点登录，请允许浏览器使用会话存储')}
+  };
+  if(!callback)return;
+  const pending=JSON.parse(saved);
+  if(!pending||pending.expires<Date.now()||pending.issuer!==issuer||pending.state!==params.get('state')||
+     (params.has('iss')&&params.get('iss')!==issuer)||params.has('error')||!params.get('code'))throw Error();
+  session=await login({sso:true,code:params.get('code'),verifier:pending.verifier});
+  delete form.dataset.user;
+  await load();
+ }catch{
+  if(callback){reset();fail('单点登录失败，请检查平台角色并重新登录')}
+ }finally{if(callback)form.querySelector('button').disabled=false}
+}
+configureSso();
 $('#menu').onclick=()=>$('aside').classList.toggle('open');
 $('#reload').onclick=()=>load().catch(e=>toast(e.message));
 function nav(){
@@ -100,8 +146,9 @@ function certStatus(c){
  if(c.revocation)return c.revocation==='Revoked'?['已吊销','bad']:['吊销处理中','warn'];
  const t=Date.parse(c.certificateNotAfter)-Date.now();
  if(!Number.isFinite(t))return ['未知',''];
- return t<=0?['已过期','bad']:t<8*3600000?['不足 8 小时','warn']:['有效','good'];
+ return t<=0?['已过期','bad']:t<=30*86400000?['30 天内到期','warn']:['有效','good'];
 }
+const applications={'trustforge-web':'TrustForge · 审计员',nextcloud:'Nextcloud',stalwart:'Stalwart 邮箱',technitium:'Technitium DNS'};
 function render(){
  const main=$('#content'), actions=$('#actions');
  let html=!model.worker&&['home','cert','renew'].includes(page)?'<div class="notice">证书任务处理器未启用，新任务将等待处理。</div>':'';
@@ -118,10 +165,17 @@ function render(){
     (c?btn('details','详情',s.id)+btn('download','下载',c.jobId):'')+(operator&&s.enabled?btn('issue',c?'重新申请':'申请',s.id):'')+
     (admin&&c&&!c.revocation?btn('revoke','吊销',s.id,'link danger'):''))),page==='home'?btn('go','全部证书 →','cert'):search,'暂无托管服务，请先在服务器管理中登记服务');
  }
+ if(['home','jobs','renew'].includes(page)){
+  const failed=services.filter(s=>s.enabled&&s.renewalEnabled).filter(s=>{
+   const j=jobs.find(x=>x.serviceId===s.id);
+   return j?.automatic&&['Failed','FailedRolledBack','RollbackFailed'].includes(j.state);
+  });
+  if(failed.length)html+='<div role="alert" class="notice">自动续期失败，等待重试。请检查签发任务和部署状态。'+failed.map(s=>esc(s.name)).join('、')+'</div>';
+ }
  if(['home','jobs'].includes(page))html+=table('签发任务','服务|开始时间|进度|任务编号',(page==='home'?jobs.slice(0,4):jobs).map(j=>row(
   esc(services.find(s=>s.id===j.serviceId)?.name||j.serviceId),date(j.createdAt),tag(states[j.state]||j.state,!j.finishedAt?'warn':j.state==='Succeeded'?'good':'bad')+
   '<small>'+esc(j.failureStage)+' '+esc(j.failureSummary)+'</small>',esc(j.id))),page==='home'?btn('go','全部任务 →','jobs'):search);
- if(page==='renew')html+=table('续期策略','服务|服务状态|自动续期|提前时间|操作',services.map(s=>row(nameOf(s),s.enabled?'运行中':'已停用',tag(s.renewalEnabled?'已开启':'已关闭',s.renewalEnabled?'good':''),minutes(s)+' 分钟',operator?btn('settings','调整策略',s.id):'只读')),search);
+ if(page==='renew')html+=table('续期策略','服务|服务状态|自动续期|提前时间|操作',services.map(s=>row(nameOf(s),s.enabled?'运行中':'已停用',tag(s.renewalEnabled?'已开启':'已关闭',s.renewalEnabled?'good':''),minutes(s)%1440===0?minutes(s)/1440+' 天':minutes(s)+' 分钟',operator?btn('settings','调整策略',s.id):'只读')),search);
  if(page==='server'){
   actions.innerHTML=(admin?btn('dnsSetup','配置内网 DNS')+btn('httpsCheck','双向验证')+btn('enroll','＋ 一键接入','','primary'):'')+
     (operator?btn('create','手动登记'):'');
@@ -137,13 +191,21 @@ function render(){
     r.checkedAt?date(r.checkedAt):'签发后自动验证',r.checkedAt?btn('httpsCheck','重新验证',r.pair.serviceId):'')));
  }
  if(page==='dns'){
-  actions.innerHTML=zone?btn('add','＋ 新增记录','','primary'):'';
+  actions.innerHTML=zone?btn('add','＋ 添加域名记录','','primary'):'';
+  html+=zone?'<p>添加子域名时只填主机名，例如填写 nas 即可创建 nas.'+esc(zone)+'。独立区域请在 Technitium 中创建并授权。</p>':'<p>请先配置 Technitium DNS 授权区域。</p>';
   html+=table(zone||'未配置授权区域','域名|类型|记录值|TTL（秒）|操作',records.map((r,i)=>row(esc(r.name),tag(r.type),esc(r.value),r.ttl,r.locked?'受保护':btn('update','编辑',i)+btn('delete','删除',i,'link danger'))),'<select id="zone" aria-label="解析区域">'+model.zones.map(z=>'<option '+(z===zone?'selected':'')+'>'+esc(z)+'</option>').join('')+'</select>'+search);
  }
  if(page==='users'){
-  actions.innerHTML=btn('newuser','＋ 新增用户','','primary');
-  html+=table('平台账号','用户名|状态|直接分配的角色|操作',users.rows.map(u=>row(esc(u.username),tag(u.enabled?'已启用':'已停用',u.enabled?'good':''),u.roles.map(r=>tag(roles[r])).join(' ')||'未分配',
-   u.id===model.subject?'当前账号':btn('grant','调整角色',u.id)+btn('toggle',u.enabled?'停用':'启用',u.id))),'<form id="lookup"><input name="q" placeholder="搜索用户" value="'+esc(query)+'"><button>查询</button></form>')+
+  actions.innerHTML=(users.managed?btn('team','＋ 新增用户组'):'')+btn('newuser','＋ 新增用户','','primary');
+  html+='<p>身份服务　'+esc(users.issuer)+'　'+tag(users.sso?'已配置单点登录入口':'密码登录')+'</p>';
+  if(users.managed){
+   html+=table('用户组与应用授权','用户组|允许登录的应用|操作',users.teams.map(t=>row(esc(t.name),
+    t.apps.map(k=>tag(applications[k],'good')).join(' ')||'未授权',btn('appgrant','调整授权',t.id))));
+   html+='<p>同一用户可加入多个组，权限合并生效。应用还需完成各自的 OIDC 配置。移除授权后，已登录的应用会话可能继续有效。</p>';
+  }else html+='<div class="notice">尚未初始化应用授权，请按操作文档运行 setup-identity.py。</div>';
+  html+=table('Keycloak 用户','用户名|状态|用户组|直接分配的平台角色|操作',users.rows.map(u=>row(esc(u.username),tag(u.enabled?'已启用':'已停用',u.enabled?'good':''),
+   users.teams.filter(t=>u.groups.includes(t.id)).map(t=>tag(t.name)).join(' ')||'—',u.roles.map(r=>tag(roles[r])).join(' ')||'未分配',
+   u.id===model.subject?'当前账号':(users.teams.length?btn('member','调整组',u.id):'')+btn('grant','调整角色',u.id)+btn('toggle',u.enabled?'停用':'启用',u.id))),'<form id="lookup"><input name="q" placeholder="搜索用户" value="'+esc(query)+'"><button>查询</button></form>')+
    '<div class="end">'+(offset?btn('prev','上一页'):'')+(users.more?btn('next','下一页'):'')+'</div>';
   html+='<p>平台管理员可管理全部功能。证书操作员可管理服务器、签发和续期。审计员可查看服务、任务并下载公开证书。角色变更在访问令牌更新后生效。</p>';
  }
@@ -241,7 +303,7 @@ function serviceForm(){
  const fields=[['name','服务名称'],['host','主机名或 IP'],['port','SSH 端口',22,'number'],['owner','负责人'],['environment','环境','production'],['sans','域名（逗号分隔）'],['hostKeyFingerprint','SSH 主机指纹（SHA256）'],['sshCredentialRef','SSH 凭据引用','secret://file//etc/trustforge/secrets/'],['base','部署路径（指向 current）','/etc/nginx/trustforge/site/current'],['reloadActionId','重载动作','nginx-reload'],['healthCheckId','健康检查','tls-health-443'],['fileOwner','私钥属主','root'],['fileGroup','私钥属组','root']];
  modal('登记服务','<p>先在目标主机安装部署助手。登记后下载部署配置，放入目标主机再检查连接。</p><div class="grid">'+fields.map(f=>field(...f)).join('')+'</div>','登记服务',async d=>{
   const base=d.base.replace(/\/$/,'');delete d.base;
-  const s=await api('services','POST',{...d,port:+d.port,sans:d.sans.split(/[,，]/).map(v=>v.trim()),profileId:'11111111-1111-1111-1111-111111111111',certificatePath:base+'/certificate.pem',chainPath:base+'/chain.pem',privateKeyPath:base+'/private-key.pem',remoteHelperId:'trustforge-certctl-v1',fileMode:'0600',renewalEnabled:true,renewalLeadTime:'08:00:00'});
+  const s=await api('services','POST',{...d,port:+d.port,sans:d.sans.split(/[,，]/).map(v=>v.trim()),profileId:'11111111-1111-1111-1111-111111111111',certificatePath:base+'/certificate.pem',chainPath:base+'/chain.pem',privateKeyPath:base+'/private-key.pem',remoteHelperId:'trustforge-certctl-v1',fileMode:'0600',renewalEnabled:true,renewalLeadTime:'30.00:00:00'});
   return s.name+' 已登记，请下载部署配置并检查连接';
  });
 }
@@ -303,7 +365,23 @@ async function act(a,id){
    });
  }
  if(a==='next'||a==='prev'){offset+=a==='next'?20:-20;return load()}
- if(a==='newuser')return modal('新增本地用户',field('username','用户名')+field('email','内网邮箱','','email')+field('password','密码（至少 12 位）','','password','required minlength="12" autocomplete="new-password"')+select('role','角色',roles,'Auditor'),'创建',async d=>{await api('admin/users','POST',d);offset=0;query='';return '用户已创建'});
+ if(a==='team')return modal('新增用户组',field('name','组名（文字、数字、短横线、下划线）','','text','required maxlength="48"'),'创建',async d=>{
+  await api('admin/groups','POST',d);return '用户组已创建，尚未授权';
+ });
+ if(a==='member'){
+  const choices=Object.fromEntries(users.teams.map(t=>[t.id,(u.groups.includes(t.id)?'移出':'加入')+' · '+t.name+'（'+(t.apps.map(k=>applications[k]).join('、')||'暂无应用')+'）']));
+  return modal('调整用户组 · '+u.username,select('groupId','组成员操作',choices,'')+'<p>移出时会注销该用户的 Keycloak 会话。</p>','确认',async d=>{
+   await api('admin/users/'+id+'/membership','PUT',{groupId:d.groupId,grant:!u.groups.includes(d.groupId)});return '用户组已更新';
+  });
+ }
+ if(a==='appgrant'){
+  const t=users.teams.find(t=>t.id===id);
+  const choices=Object.fromEntries(Object.entries(applications).map(([k,v])=>[k,(t.apps.includes(k)?'撤销':'允许')+' · '+v]));
+  return modal('应用授权 · '+t.name,select('app','应用登录权限',choices,'')+'<p>变更影响组内所有成员。授权邮箱前请核对成员与邮箱归属。撤销后请检查其他组和已有会话。</p>','确认',async d=>{
+   await api('admin/groups/'+id+'/access','PUT',{app:d.app,grant:!t.apps.includes(d.app)});return '组授权已更新';
+  });
+ }
+ if(a==='newuser')return modal('新增 Keycloak 用户',field('username','用户名')+field('email','内网邮箱','','email')+field('password','密码（至少 12 位）','','password','required minlength="12" autocomplete="new-password"')+select('role','平台角色',{none:'不授予平台权限',...roles},'none'),'创建',async d=>{await api('admin/users','POST',d);offset=0;query='';return '用户已创建'});
  if(a==='grant'||a==='toggle'){
   const grant=a==='grant';
   return modal(grant?'调整角色':u.enabled?'停用用户':'启用用户','<strong>'+esc(u.username)+'</strong>'+(grant?select('role','选择操作',Object.fromEntries(Object.entries(roles).map(([key,title])=>[key,(u.roles.includes(key)?'移除':'授予')+' · '+title])),'Auditor'):'<p>已签发的访问令牌在到期前仍可能有效。</p>'),'确认',async d=>{

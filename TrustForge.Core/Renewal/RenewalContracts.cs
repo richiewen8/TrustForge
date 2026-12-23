@@ -6,7 +6,12 @@ public static class CertificateRenewal
 }
 
 /// <summary>A service whose active certificate has entered its renewal window.</summary>
-public sealed record RenewalCandidate(Guid ServiceId, string Fingerprint, DateTimeOffset NotAfter);
+public sealed record RenewalCandidate(Guid ServiceId, string Fingerprint, DateTimeOffset NotAfter, Guid? FailedJobId = null)
+{
+    // Concurrent scans of the same failure must converge on one new job.
+    public string IdempotencyKey => FailedJobId is Guid id
+        ? $"renewal-{Fingerprint}-retry-{id:N}" : $"renewal-{Fingerprint}";
+}
 
 public interface IRenewalCandidateStore
 {

@@ -24,12 +24,12 @@ public sealed class ConsoleStore(IDbContextFactory<TrustForgeDbContext> factory)
                     .OrderByDescending(r => r.RequestedAt).Select(r => r.State).FirstOrDefault()
             }).ToListAsync(ct);
         var jobs = await db.CertificateJobs.OrderByDescending(j => j.CreatedAt).Take(80)
-            .Select(j => new { j.Id, j.ServiceId, j.CreatedAt, j.FinishedAt, j.State, j.FailureStage, j.FailureSummary })
+            .Select(j => new { j.Id, j.ServiceId, Automatic = j.RequestedBy == "renewal-scheduler", j.CreatedAt, j.FinishedAt, j.State, j.FailureStage, j.FailureSummary })
             .ToListAsync(ct);
         return new {
             Services = services.Select(PostgresManagedServiceStore.ToDomain),
             Certificates = certificates,
-            Jobs = jobs.Select(j => new { j.Id, j.ServiceId, j.CreatedAt, j.FinishedAt,
+            Jobs = jobs.Select(j => new { j.Id, j.ServiceId, j.Automatic, j.CreatedAt, j.FinishedAt,
                 State = j.State.ToString(), j.FailureStage, j.FailureSummary })
         };
     }

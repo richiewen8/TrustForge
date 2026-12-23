@@ -185,7 +185,7 @@ if not any(s['id'] == scope_id for s in request(defaults)):
 print('  PASS  trustforge-users 已配置 kc-admin-api')
 uid = request('clients/' + cid + '/service-account-user')['id']
 management = request('clients?clientId=realm-management')[0]['id']
-roles = [request('clients/' + management + '/roles/' + role) for role in ('manage-users','view-realm','query-users')]
+roles = [request('clients/' + management + '/roles/' + role) for role in ('manage-users','view-realm','query-users','query-groups')]
 request('users/' + uid + '/role-mappings/clients/' + management, roles)
 secret = request('clients/' + cid + '/client-secret')['value']
 access = token('trustforge-dev', dict(grant_type='client_credentials', client_id=name, client_secret=secret))

@@ -19,6 +19,8 @@ public sealed class RenewalSchedulerWorker(
         if (_options.MinimumRenewalInterval < TimeSpan.Zero)
             throw new InvalidOperationException("CertificateJobs:Renewal:MinimumRenewalInterval must not be negative.");
 
+        logger.LogInformation("Starting immediate certificate renewal scan. Scan interval {ScanInterval}; retry cooldown {MinimumInterval}.",
+            _options.ScanInterval, _options.MinimumRenewalInterval);
         while (!stoppingToken.IsCancellationRequested)
         {
             try
@@ -35,7 +37,7 @@ public sealed class RenewalSchedulerWorker(
                         CertificateJob job = await coordinator.CreateManualJobAsync(
                             candidate.ServiceId,
                             CertificateRenewal.RequestedBy,
-                            $"renewal-{candidate.Fingerprint}",
+                            candidate.IdempotencyKey,
                             stoppingToken);
                         logger.LogInformation("Renewal job {JobId} queued for service {ServiceId}; certificate expires at {NotAfter}.", job.Id, candidate.ServiceId, candidate.NotAfter);
                     }

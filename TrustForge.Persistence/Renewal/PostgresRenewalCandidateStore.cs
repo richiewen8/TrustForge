@@ -16,10 +16,19 @@ public sealed class PostgresRenewalCandidateStore(IDbContextFactory<TrustForgeDb
         List<RenewalCandidate> candidates = [];
         await using NpgsqlCommand command = (NpgsqlCommand)db.Database.GetDbConnection().CreateCommand();
         command.CommandText = """
-            SELECT s.id, v.fingerprint, v.certificate_not_after
+            SELECT s.id, v.fingerprint, v.certificate_not_after, previous.id
             FROM managed_services s
             JOIN deployment_versions v ON v.service_id = s.id AND v.status = 'Active'
+            LEFT JOIN LATERAL (
+                SELECT j.id, j.state
+                FROM certificate_jobs j
+                WHERE j.service_id = s.id AND j.requested_by = @requested_by
+                  AND (j.idempotency_key = 'renewal-' || v.fingerprint
+                    OR starts_with(j.idempotency_key, 'renewal-' || v.fingerprint || '-retry-'))
+                ORDER BY j.created_at DESC, j.id DESC LIMIT 1
+            ) previous ON true
             WHERE s.enabled AND s.renewal_enabled
+              AND (previous.id IS NULL OR previous.state IN ('Failed','FailedRolledBack','RollbackFailed'))
               AND v.certificate_not_after IS NOT NULL
               AND v.certificate_not_after <= @now + s.renewal_lead_time
               AND NOT EXISTS (
@@ -30,7 +39,7 @@ public sealed class PostgresRenewalCandidateStore(IDbContextFactory<TrustForgeDb
                   SELECT 1 FROM certificate_jobs j
                   WHERE j.service_id = s.id
                     AND j.requested_by = @requested_by
-                    AND j.created_at > @now - @minimum_interval)
+                    AND COALESCE(j.finished_at, j.created_at) > @now - @minimum_interval)
             ORDER BY v.certificate_not_after, s.id
             LIMIT 50
             """;
@@ -43,7 +52,8 @@ public sealed class PostgresRenewalCandidateStore(IDbContextFactory<TrustForgeDb
             candidates.Add(new RenewalCandidate(
                 reader.GetGuid(0),
                 reader.GetString(1),
-                reader.GetFieldValue<DateTimeOffset>(2)));
+                reader.GetFieldValue<DateTimeOffset>(2),
+                reader.IsDBNull(3) ? null : reader.GetGuid(3)));
         }
 
         return candidates;

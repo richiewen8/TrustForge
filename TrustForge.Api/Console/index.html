@@ -25,7 +25,9 @@
 <h2>登录管理后台</h2><p>使用本地身份服务中的平台账号</p>
 <label>用户名<input name="username" placeholder="请输入用户名" autocomplete="username" required></label>
 <label>密码<input name="password" placeholder="请输入密码" type="password" autocomplete="current-password" required></label>
-<button class="primary">登录</button><output role="alert"></output></form>
+<button class="primary">登录</button>
+<button id="sso" type="button" hidden>使用 Keycloak 单点登录</button>
+<output role="alert"></output></form>
 </section>
 <div id="app" hidden>
 <aside><div class="brand"><svg><use href="#logo"/></svg>TrustForge</div>

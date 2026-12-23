@@ -142,7 +142,9 @@ public sealed class IssuedCertificateValidator(IOptions<SmallstepAcmeOptions> op
         DateTimeOffset now = DateTimeOffset.UtcNow;
         if (notBefore > now + ClockSkew || notAfter <= now)
             throw new InvalidOperationException("The issued certificate is not currently valid.");
-        if (notAfter - notBefore > _options.MaximumCertificateLifetime)
+        // step-ca backdates NotBefore by one minute. Still cap the remaining lifetime.
+        if (notAfter - notBefore > _options.MaximumCertificateLifetime + TimeSpan.FromMinutes(1)
+            || notAfter - now > _options.MaximumCertificateLifetime)
             throw new InvalidOperationException("The issued certificate lifetime exceeds SmallstepAcme:MaximumCertificateLifetime.");
     }
 }

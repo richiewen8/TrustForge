@@ -1003,9 +1003,16 @@ create_service_account() {
 }
 
 create_directories() {
+    local path
     install -d -m 0755 -o root -g root "$APP_ROOT" "$APP_ROOT/app" "$CONF_ROOT"
+    # certctl validates every ancestor of state/*.json on subsequent activations.
+    for path in "$DATA_ROOT" "$ARTIFACT_DIR" "$DATA_ROOT/enrollment"; do
+        [[ ! -L $path ]] || die "Unexpected symbolic link: $path"
+    done
+    install -d -m 0750 -o root -g "$SERVICE_USER" "$DATA_ROOT"
+    install -d -m 0700 -o "$SERVICE_USER" -g "$SERVICE_USER" "$DATA_ROOT/enrollment"
     install -d -m 0750 -o "$SERVICE_USER" -g "$SERVICE_USER" \
-        "$DNS_CONFIG_DIR" "$DATA_ROOT" "$ARTIFACT_DIR" "$DNS_LOG_DIR"
+        "$DNS_CONFIG_DIR" "$ARTIFACT_DIR" "$DNS_LOG_DIR"
     # root:$SERVICE_USER 0750, files inside 0640: the service may read its secrets and never write
     # them, and this directory is not in the unit's ReadWritePaths.
     install -d -m 0750 -o root -g "$SERVICE_USER" "$SECRETS_DIR"
@@ -1272,7 +1279,7 @@ stage_support_files() {
 
     local f
     for f in install.sh common.sh setup-step-ca.sh setup-oidc.sh setup-acme-dns.sh \
-             install-target-helper.sh setup-nginx-tls.sh enroll-server.py https-check.py; do
+             install-target-helper.sh setup-nginx-tls.sh enroll-server.py https-check.py setup-identity.py connect-dns-sso.py stalwart-tls.sh recover-login-tls.sh; do
         if [[ -f $DEPLOY_DIR/$f ]]; then
             install -m 0755 -o root -g root "$DEPLOY_DIR/$f" "$APP_ROOT/deploy/bare-metal/$f"
         fi
@@ -1293,6 +1300,7 @@ stage_support_files() {
     fi
     if [[ -n $realm_src ]]; then
         install -m 0644 -o root -g root "$realm_src" "$APP_ROOT/deploy/bare-metal/keycloak/trustforge-dev-realm.json"
+        install -m 0644 -o root -g root "$(dirname "$realm_src")/trustforge-web.json" "$APP_ROOT/deploy/bare-metal/keycloak/trustforge-web.json"
     fi
 
     if [[ -f $root/remote-helper/trustforge-certctl ]]; then
@@ -1308,7 +1316,7 @@ stage_support_files() {
     else
         doc_src=$root
     fi
-    for f in BAREMETAL.md DEPLOYMENT.md OPERATIONS.md README.md SECURITY.md build.md CHANGELOG.md LICENSE CONSOLE.md nextcloud-10.0.0.13.md; do
+    for f in BAREMETAL.md DEPLOYMENT.md OPERATIONS.md IDENTITY.md README.md SECURITY.md build.md CHANGELOG.md LICENSE CONSOLE.md nextcloud-10.0.0.13.md; do
         if [[ -f $doc_src/$f ]]; then
             install -m 0644 -o root -g root "$doc_src/$f" "$APP_ROOT/docs/$f"
         elif [[ -f $root/docs/$f ]]; then
@@ -1362,6 +1370,10 @@ run_post_install_stack() {
 
 finish_https_setup() {
     if [[ $WITH_SELF_TLS -eq 1 ]]; then
+        if [[ $WITH_LOCAL_OIDC -eq 1 && -f $APP_ROOT/deploy/bare-metal/setup-identity.py ]]; then
+            python3 "$APP_ROOT/deploy/bare-metal/setup-identity.py" --zone "$SETUP_ZONE" --api-domain "$API_DOMAIN"
+            systemctl restart trustforge
+        fi
         bash "$APP_ROOT/deploy/bare-metal/install-target-helper.sh" \
             --local --control-plane-secret ssh-local.json \
             --helper-path "$APP_ROOT/remote-helper/trustforge-certctl"

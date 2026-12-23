@@ -49,6 +49,12 @@ internal static class ConsoleEndpoints
             }).AllowAnonymous();
         }
 
+        api.MapGet("/session/sso", (ConsoleIdentity identity, HttpContext ctx) =>
+        {
+            ctx.Response.Headers.CacheControl = "no-store";
+            return identity.SsoSettings();
+        }).AllowAnonymous();
+
         api.MapPost("/session", (ConsoleLogin body, ConsoleIdentity identity, HttpContext ctx, CancellationToken ct) =>
         {
             ctx.Response.Headers.CacheControl = "no-store";
@@ -131,6 +137,12 @@ internal static class ConsoleEndpoints
             identity.UsersAsync(search, offset ?? 0, ct));
         admin.MapPost("/users", (NewUser body, ConsoleIdentity identity, CancellationToken ct) =>
             identity.CreateAsync(body, ct));
+        admin.MapPost("/groups", (NewTeam body, ClaimsPrincipal user, ConsoleIdentity identity, CancellationToken ct) =>
+            identity.CreateTeamAsync(body, user.FindFirstValue("sub"), ct));
+        admin.MapPut("/users/{id:guid}/membership", (Guid id, Membership body, ClaimsPrincipal user, ConsoleIdentity identity, CancellationToken ct) =>
+            identity.SetAccessAsync(body.GroupId, id, null, body.Grant, user.FindFirstValue("sub"), ct));
+        admin.MapPut("/groups/{id:guid}/access", (Guid id, AppGrant body, ClaimsPrincipal user, ConsoleIdentity identity, CancellationToken ct) =>
+            identity.SetAccessAsync(id, null, body.App, body.Grant, user.FindFirstValue("sub"), ct));
         admin.MapPut("/users/{id:guid}", (Guid id, UserChange body, ClaimsPrincipal user, ConsoleIdentity identity, CancellationToken ct) =>
             identity.ChangeAsync(id, body, user.FindFirstValue("sub"), ct));
     }

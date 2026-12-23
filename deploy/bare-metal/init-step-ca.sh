@@ -173,6 +173,9 @@ with open(path, encoding="utf-8") as f:
 provisioners = cfg.setdefault("authority", {}).setdefault("provisioners", [])
 if not any(p.get("type") == "ACME" and p.get("name") == "acme" for p in provisioners):
     provisioners.append({"type": "ACME", "name": "acme"})
+for provisioner in provisioners:
+    if provisioner.get("type") == "ACME" and provisioner.get("name") == "acme":
+        provisioner.setdefault("claims", {}).update(defaultTLSCertDuration="2160h", maxTLSCertDuration="2160h")
 cfg["crl"] = {
     "enabled": True,
     "generateOnRevoke": True,

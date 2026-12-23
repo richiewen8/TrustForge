@@ -1,5 +1,154 @@
 # TrustForge operations manual
 
+## 证书续期与离线升级
+
+内置 step-ca 对 acme 签发器使用 2160 小时（90 天）。根证书、中间证书和其他签发器保持原策略。全新接入默认提前 30 天（43200 分钟）申请。独立外部 CA 应先核对签发寿命，再设置提前时间。
+
+已有 v0.1.1 默认 Ubuntu 一体机请先核对内网时间，确认没有执行中的证书任务，并在维护窗口校验同次下载的安装包。进入新解压的包目录执行 `sudo bash deploy/upgrade-renewal.sh`。该脚本短暂停止 TrustForge（包括 DNS），备份本机 CA 配置及安装信息至 /root，保留旧程序目录，切换程序并重启服务。旧 8 小时策略改成 30 天，其他提前量、禁用状态和现有用户保留。已签发证书无法直接延长，签发新证书后再检查有效期。
+
+服务启动立即扫描，包括已过期的活动证书。默认每 5 分钟检查一次，同一服务上次自动任务结束 1 小时后允许再试，已有执行中任务时跳过。失败告警保存在数据库，默认写入系统日志。可在后台首页、自动续期和签发任务页查看最近失败，或执行 `sudo journalctl -u trustforge --since today --no-pager | grep -Ei 'Certificate alert|renewal'`。若配置了告警 Webhook，请使用内网地址。目标机关机时检查网络，恢复后等待下次重试。
+
+## 登录站点和 API 证书过期，激活时报目录属主错误
+
+适用于 v0.1.1 本机 PostgreSQL、Nginx 和 Keycloak 部署。先核对主机 UTC 时间和内网时间源。若最近证书任务为 `RollbackFailed`，且错误包含 `/var/lib/trustforge must be root-owned`，在主服务器解压目录运行下列命令。
+
+```bash
+sudo bash deploy/bare-metal/recover-login-tls.sh status
+sudo bash deploy/bare-metal/recover-login-tls.sh recover
+```
+
+脚本将父目录设为 root:trustforge 0750，保留应用对 artifacts 和 enrollment 的写权限。不要递归修改 jobs、state 或 releases 的属主。脚本通过本机数据库为符合条件的 nginx-oidc（id.trustforge.internal）和 nginx-api（api.trustforge.internal）创建新任务，保留历史记录。status 只读。recover 仅对已过期、启用自动续期且没有吊销记录的默认管理站点补签。它无需 Web 登录，依赖本地 PostgreSQL、TrustForge 任务处理器、CA、Nginx 和 Keycloak。已在运行的任务不会重复提交。
+
+等待约三分钟，确认两个任务均为 Succeeded，两个 HTTPS 检查都返回 HTTP 200。若出现其他失败原因，先检查最新任务及 journalctl -u trustforge 日志。子服务器连接失败需要另行恢复网络和 SSH，再从后台重新申请。
+
+## Stalwart 邮件证书下发（10.0.0.15）
+
+适用 Ubuntu 裸机、单个运行中的 stalwart.service 或 stalwart-mail.service、独立非 root 用户及同名专用组、支持文件证书的版本。示例假定 IMAPS 在 127.0.0.1:993 可达。也可用 Stalwart 自己监听的 465 或 443。不要用反代端口或 STARTTLS 端口作为助手的检查端口。保留原证书配置和管理会话。此方法使用手动登记，无需安装 Nginx。
+
+### 1. 邮件机检查
+
+```bash
+systemctl list-units --type=service --all | grep -i stalwart
+sudo ss -lntp | grep -E ':(25|443|465|587|993|8080)\b'
+sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+UNIT=stalwart.service   # 按上述结果调整
+PID=$(systemctl show "$UNIT" -p MainPID --value)
+ps -o euser:32,egroup:32,comm -p "$PID"
+sudo readlink -f "/proc/$PID/exe"
+sudo "/proc/$PID/exe" --version
+```
+
+在 TrustForge 的 DNS 管理中添加 mail 的 A 记录指向 10.0.0.15。在「服务器管理 → 配置内网 DNS」填写目标 10.0.0.15、主机端 DNS 10.0.0.11、验证域名 office.trustforge.internal，核对邮件机 SSH 指纹，选择校验并安装本机根 CA 并核对主机根证书指纹。在邮件机运行 `getent ahostsv4 mail.trustforge.internal`，确认返回 10.0.0.15。所有邮件客户端也需要信任该根 CA。
+
+### 2. 准备专用凭据
+
+在项目目录的 PowerShell 执行以下命令。首次连接比对步骤 1 的 SSH 指纹。旧安装包中没有 stalwart-tls.sh。
+
+```powershell
+scp deploy/bare-metal/stalwart-tls.sh deploy/bare-metal/install-target-helper.sh remote-helper/trustforge-certctl venti@10.0.0.15:
+```
+
+在 10.0.0.11 执行。只传输 SSH 公钥。保留已存在的凭据，文件冲突时停止。
+
+```bash
+(
+set -eu
+sudo install -d -o trustforge -g trustforge -m 700 /var/lib/trustforge/enrollment
+sudo -u trustforge bash <<'KEY'
+set -eu
+umask 077
+cd /var/lib/trustforge/enrollment
+test ! -e mail.json
+ssh-keygen -q -t rsa -b 3072 -m PEM -N '' -f mail.rsa
+python3 - <<'PY'
+import json, pathlib
+with open('mail.json','x') as f:
+    json.dump(dict(username='trustforge-deployer',privateKeyPem=pathlib.Path('mail.rsa').read_text()), f)
+PY
+unlink mail.rsa
+KEY
+sudo -u trustforge cat /var/lib/trustforge/enrollment/mail.rsa.pub > ~/mail.pub
+scp ~/mail.pub venti@10.0.0.15:
+)
+```
+
+### 3. 服务器管理 → 手动登记
+
+| 字段 | 值 |
+|---|---|
+| 服务名、地址、端口 | Stalwart、10.0.0.15、22 |
+| 域名 | mail.trustforge.internal |
+| SSH 指纹 | 步骤 1 的 SHA256 值 |
+| SSH 凭据引用 | secret://file//var/lib/trustforge/enrollment/mail.json |
+| 部署路径 | /etc/trustforge/tls/mail/current |
+| 重载动作 | stalwart-publish |
+| 健康检查 | stalwart-check |
+| 私钥属主、属组 | root、root |
+
+保存后打开「部署配置」，复制文件名中的 32 位服务 ID（去掉 .json）。助手用 ID 创建对应配置，无需上传 JSON。切勿把签发任务 ID 当作服务 ID。
+
+### 4. 在邮件机安装并下发
+
+先确认服务没有使用共享账号，组内没有无关人员。已有助手可复用，但须确保其授权了 mail.pub。下列安装适用于新目标。
+
+```bash
+cd ~
+sudo bash install-target-helper.sh --offline --helper-path "$PWD/trustforge-certctl" \
+  --authorized-key-file "$PWD/mail.pub" --reload-action-id stalwart-preflight \
+  --reload-cmd "/usr/bin/systemctl is-active stalwart.service"
+read -rp '服务 ID: ' SID
+# 按步骤 1 核对实际单元、进程用户和监听端口
+sudo bash stalwart-tls.sh install "$SID" stalwart.service stalwart mail.trustforge.internal 993
+```
+
+若后台提示找不到 /etc/trustforge/services/ 下的 JSON，核对报错文件名与后台服务 ID 一致后，用最新脚本和相同参数重新执行上述安装命令。脚本会补齐缺失的配置。已有 ID、端口或动作冲突时会停止，请对照 `sudo cat /etc/trustforge/stalwart/settings` 和后台部署配置，避免删除原有登记。可在邮件机本地验证助手（SID 使用 32 位小写服务 ID）。
+
+```bash
+printf '{"operation":"validate","serviceId":"%s"}\n' "$SID" | sudo /usr/local/sbin/trustforge-certctl
+```
+
+后台依次点击「检查连接」「证书管理 → 申请」。首次成功只表示文件已通过证书链、主机名、私钥匹配检查并已写入。此时不会重启服务。首次切换前先在邮件机核对文件对运行用户可读。
+
+```bash
+sudo -u stalwart test -r /etc/stalwart-trustforge/current/private-key.pem && echo OK
+sudo openssl x509 -in /etc/stalwart-trustforge/current/chain.pem -noout -issuer -dates -ext subjectAltName
+```
+
+### 5. 绑定文件，验证上线
+
+在支持 Certificate 文件来源的 Stalwart 管理界面为 mail.trustforge.internal 配置下表，选择对应证书，避免同名证书竞争。没有 File 选项时先核对版本，勿把路径作为 PEM 文本粘贴。不要让另一套 ACME 同时管理该名称。
+
+| File 字段 | 绝对路径 |
+|---|---|
+| certificate | /etc/stalwart-trustforge/current/chain.pem |
+| privateKey | /etc/stalwart-trustforge/current/private-key.pem |
+
+保存后在 WebUI 执行 ReloadTlsCertificates，或使用已配置管理员身份的 `stalwart-cli create Action/ReloadTlsCertificates`。在邮件机执行下方命令对比 993 在线证书和下发证书指纹，匹配后启用自动更新。续期运行 `systemctl reload-or-restart stalwart.service`。先用 `systemctl show stalwart.service -p CanReload` 检查，若为 no，每次续期会重启并短暂中断连接。
+
+```bash
+sudo /usr/local/libexec/trustforge/stalwart-tls enable && echo '已启用续期后重载与在线检查'
+```
+
+在信任根 CA 的另一台内网机器检查实际开放的端口。每个命令应显示验证成功。587 使用 STARTTLS，465 和 993 使用直接 TLS。SMTP 25 如启用 STARTTLS 可按 587 验证。
+
+```bash
+host=mail.trustforge.internal
+for port in 993 465 443 25; do
+  args=()
+  if [ "$port" = 25 ]; then args=(-starttls smtp); fi
+  timeout 12 openssl s_client -brief -connect "$host:$port" -servername "$host" \
+    -verify_hostname "$host" -verify_return_error "${args[@]}" </dev/null
+done
+```
+
+首次切换失败时恢复原 Stalwart 证书选择并重载。若需停用自动重启，先在后台停用该服务续期，确认没有运行中任务，再将 /etc/trustforge/stalwart/live 改名。此流程只检查指定的一个本地 TLS 端口，其余端口需单独验收。内网 CA 仅适用于已配置信任的终端。
+
+## 中文后台添加域名与内网单点登录
+
+用 PlatformAdmin 进入「DNS 管理」，选择 `trustforge.internal`，点「添加域名记录」（旧版为「新增记录」），主机名填 `mail`，类型 A，值 `10.0.0.15`，TTL 300。先检查已有同名记录，避免重复。添加独立区域需要先在 Technitium 的 Zones → Add Zone 建立 Primary 区域，并为服务账号授权、增加对应的 `TechnitiumDns__AllowedZones__序号` 环境变量，重启 TrustForge。管理记录使用服务令牌，无需个人再次登录 DNS。
+
+统一身份管理的客户端配置、应用接入、断网验收和恢复方法见[内网单点登录手册](IDENTITY.md)。新安装会在内置 Keycloak 中初始化，已有安装请先升级控制台，再运行手册中的配置命令。不要重新导入整个领域。
+
 **中文案例**　[第 8 节 · Nextcloud 接入内网 HTTPS](#nextcloud-https) 记录了 Ubuntu 26.04 上 Apache 的证书部署、故障处理及续期验收。
 
 ## 中文后台通用接入（v0.1.1 更新）
@@ -151,7 +300,7 @@ These are different operations:
 - Automatic renewal is per-service (`renewalEnabled`, `renewalLeadTime`). The
   `RenewalSchedulerWorker` scans every `CertificateJobs:Renewal:ScanInterval` and creates at
   most one renewal job per service per `MinimumRenewalInterval`, keyed by certificate
-  fingerprint (`renewal-{fingerprint}`). Keep `renewalLeadTime` **below** the issued
+  fingerprint (`renewal-{fingerprint}`). Failed renewals append `-retry-{failedJobId}` after the cooldown. Keep `renewalLeadTime` **below** the issued
   certificate lifetime: a lead time ≥ lifetime leaves the service permanently inside its own
   renewal window, so the scheduler renews continuously — one issuance every
   `MinimumRenewalInterval` — instead of resting until the next real expiry. The interval

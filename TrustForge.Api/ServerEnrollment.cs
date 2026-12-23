@@ -174,7 +174,7 @@ internal sealed class ServerEnrollment(ConsoleStore inventory, IManagedServiceSt
             var create = new CreateManagedServiceRequest(req.Name, "production", user.FindFirstValue("preferred_username") ?? actor,
                 req.Host, req.Port, req.Fingerprint, credential, Guid.Parse("11111111-1111-1111-1111-111111111111"),
                 [domain], dir+"/certificate.pem", dir+"/chain.pem", dir+"/private-key.pem", "root","root","0600",
-                "trustforge-certctl-v1", $"{web}-{id:N}", $"tls-{id:N}", true, "08:00:00");
+                "trustforge-certctl-v1", $"{web}-{id:N}", $"tls-{id:N}", true, "30.00:00:00");
             if (!create.TryCreate(clock.GetUtcNow(), out var created, out var errors)) return Results.ValidationProblem(errors);
             var service = created! with { Id = id };
             if (old is not null && (!old.Enabled || old.Host != req.Host || old.Port != req.Port || old.HostKeyFingerprint != req.Fingerprint

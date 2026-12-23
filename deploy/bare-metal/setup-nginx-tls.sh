@@ -16,7 +16,7 @@ API_DOMAIN=""
 OIDC_DOMAIN=""
 TARGET_HOST="127.0.0.1"
 SSH_SECRET_FILE="$SECRETS_DIR/ssh-local.json"
-RENEWAL_LEAD_TIME="0.08:00:00"
+RENEWAL_LEAD_TIME="30.00:00:00"
 SKIP_ISSUE=0
 PACKAGES_INSTALLED=0
 
@@ -32,7 +32,7 @@ Options:
   --api-domain FQDN            HTTPS domain for TrustForge API (e.g. api.trustforge.internal)
   --oidc-domain FQDN           Optional HTTPS domain for local Keycloak (proxies to 127.0.0.1:8280)
   --ssh-secret PATH            SSH credential JSON path (default: /etc/trustforge/secrets/ssh-local.json)
-  --renewal-lead-time SPAN     .NET TimeSpan strictly less than CA cert lifetime (default: 0.08:00:00)
+  --renewal-lead-time SPAN     .NET TimeSpan strictly less than CA cert lifetime (default: 30.00:00:00)
   --skip-issue                 Configure Nginx + bootstrap cert only; do not register/issue via API yet
   -h, --help                   Show this help
 EOF
