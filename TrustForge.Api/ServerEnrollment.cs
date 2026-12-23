@@ -157,7 +157,7 @@ internal sealed class ServerEnrollment(ConsoleStore inventory, IManagedServiceSt
                 var expected = await dns.EnrollmentAddressAsync(zone, domain, null, ct);
                 if (!PrivateIp(expected)) throw new EnrollmentFailure("主机 DNS 缺少唯一有效的内网 A 记录，请先在 DNS 管理中添加 " + domain);
                 stage = "配置内网解析";
-                await RemoteAsync(client, password, new { mode = "dns", program, rootCa, caFingerprint, dns=req.Dns, zone, domain, expected }, ct);
+                await RemoteAsync(client, password, new { mode = "dns", program, rootCa, caFingerprint, dns=req.Dns, zone, zones=options.Value.AllowedZones, domain, expected }, ct);
                 return Results.Ok(new { domain, expected });
             }
             stage = "识别 Web 服务";
@@ -190,7 +190,7 @@ internal sealed class ServerEnrollment(ConsoleStore inventory, IManagedServiceSt
             var config = new { service.CertificatePath,service.ChainPath,service.PrivateKeyPath,service.FileOwner,service.FileGroup,
                 service.FileMode,service.RemoteHelperId,service.ReloadActionId,service.HealthCheckId };
             await RemoteAsync(client, password, new {
-                mode="install", program, rootCa, caFingerprint, dns=req.Dns, zone, domain, expected=req.Host,
+                mode="install", program, rootCa, caFingerprint, dns=req.Dns, zone, zones=options.Value.AllowedZones, domain, expected=req.Host,
                 web, publicKey, id=id.ToString("N"), config=JsonSerializer.SerializeToElement(config, JsonSerializerOptions.Web),
                 installer=Resource("install-target-helper.sh"),helper=Resource("trustforge-certctl")
             }, ct);

@@ -15,7 +15,7 @@ internal sealed record CheckPair(Guid ServiceId, Guid? PeerId, string Path, stri
 internal sealed record CheckReport(CheckPair Pair, Guid? JobId, string Forward, string Reverse, DateTimeOffset? CheckedAt);
 
 internal sealed class EnrollmentChecks(IManagedServiceStore services, ISecretResolver secrets,
-    IOptions<SmallstepAcmeOptions> ca, IOptions<TechnitiumDnsOptions> zones)
+    IOptions<SmallstepAcmeOptions> ca, IOptions<TechnitiumDnsOptions> zones, IConfiguration config)
 {
     private const string Folder = "/var/lib/trustforge/enrollment/checks";
 
@@ -79,9 +79,8 @@ internal sealed class EnrollmentChecks(IManagedServiceStore services, ISecretRes
         if (!Eligible(source) || !ValidPath(pair.Path) || !ValidPath(pair.PeerPath) ||
             (pair.PeerId != null && (!Eligible(peer) || peer!.Host == source!.Host)))
             throw new InvalidOperationException("请选择不同的、已启用的单域名内网服务");
-        var zone = zones.Value.AllowedZones.Where(z => source!.Sans[0].EndsWith("." + z, StringComparison.OrdinalIgnoreCase))
-            .MaxBy(z => z.Length)!;
-        string localHost = "api." + zone;
+        string localHost = Uri.TryCreate(config["Console:SsoRedirectUri"], UriKind.Absolute, out var console)
+            ? console.IdnHost : "api." + zones.Value.AllowedZones[0];
         if (peer == null && !Regex.IsMatch(localHost, @"\A[a-zA-Z0-9.-]+\z"))
             throw new InvalidOperationException("主机域名无效");
         string pin = Fingerprint(RootPem());

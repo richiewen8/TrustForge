@@ -74,6 +74,8 @@ sudo bash deploy/bare-metal/install.sh --check-only
 sudo bash deploy/bare-metal/install.sh --all-in-one --yes
 ```
 
+Enter the internal DNS zone when prompted. For unattended installation add `--zone corp.internal` with your own zone. This sets the api, id and ca hostnames. The console can add more primary zones later without renaming these endpoints.
+
 Or leave the archive where it downloaded and point a checkout's installer at it:
 
 ```sh

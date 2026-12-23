@@ -53,7 +53,7 @@ activate() {
 ready() {
     curl -fsS --noproxy '*' --max-time 4 http://127.0.0.1:5000/health/ready &&
         curl -fsS --noproxy '*' --max-time 4 http://127.0.0.1:5000/ &&
-        curl -fsS --noproxy '*' --max-time 4 http://127.0.0.1:5000/console.js | grep -F 'admin/https-check'
+        curl -fsS --noproxy '*' --max-time 4 http://127.0.0.1:5000/console.js | grep -F 'admin/https-check' >/dev/null
 }
 tf_log "正在切换应用，API 和 DNS 将短暂重启"
 if ! activate "$new" || ! tf_wait_for "管理后台启动" 40 ready; then

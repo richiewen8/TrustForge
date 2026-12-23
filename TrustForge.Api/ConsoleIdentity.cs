@@ -6,7 +6,8 @@ using TrustForge.Core.Security;
 namespace TrustForge.Api;
 
 internal sealed record ConsoleLogin(string? Username, string? Password, string? RefreshToken, bool Logout = false,
-    bool Sso = false, string? Code = null, string? Verifier = null);
+    bool Sso = false, string? Code = null, string? Verifier = null, bool Restore = false);
+internal sealed record ConsoleTokens(string Access, string Refresh, int Seconds, int RefreshSeconds);
 internal sealed record NewUser(string Username, string Password, string Role, string Email);
 internal sealed record UserChange(string? Role, bool? Grant, bool? Enabled);
 internal sealed record NewTeam(string Name);
@@ -65,10 +66,12 @@ internal sealed class ConsoleIdentity(IHttpClientFactory clients, IConfiguration
             using var response = await _http.PostAsync(_issuer + "/protocol/openid-connect/" + (input.Logout ? "logout" : "token"),
                 new FormUrlEncodedContent(form), ct);
             if (input.Logout) return Results.NoContent();
+            if ((int)response.StatusCode >= 500) return Results.StatusCode(503);
             if (!response.IsSuccessStatusCode) return Results.Unauthorized();
             var token = await response.Content.ReadFromJsonAsync<JsonElement>(ct);
-            return Results.Ok(new { access = token.GetProperty("access_token").GetString(),
-                refresh = token.GetProperty("refresh_token").GetString(), seconds = token.GetProperty("expires_in").GetInt32() });
+            return Results.Ok(new ConsoleTokens(token.GetProperty("access_token").GetString()!,
+                token.GetProperty("refresh_token").GetString()!, token.GetProperty("expires_in").GetInt32(),
+                token.TryGetProperty("refresh_expires_in", out var lifetime) ? lifetime.GetInt32() : 0));
         }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException or JsonException)
         {

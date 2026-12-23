@@ -270,10 +270,12 @@ which it resolves relative to the package root."
     install -m 0755 "$REPO_ROOT/deploy/upgrade-console.sh" "$stage/$top/deploy/upgrade-console.sh"
     install -m 0755 "$REPO_ROOT/deploy/upgrade-identity.sh" "$stage/$top/deploy/upgrade-identity.sh"
     install -m 0755 "$REPO_ROOT/deploy/upgrade-renewal.sh" "$stage/$top/deploy/upgrade-renewal.sh"
+    install -m 0755 "$REPO_ROOT/deploy/upgrade-health.sh" "$stage/$top/deploy/upgrade-health.sh"
     install -m 0755 "$REPO_ROOT/deploy/bare-metal/enroll-server.py" "$stage/$top/deploy/bare-metal/enroll-server.py"
     install -m 0755 "$REPO_ROOT/deploy/bare-metal/https-check.py" "$stage/$top/deploy/bare-metal/https-check.py"
     install -m 0755 "$REPO_ROOT/deploy/bare-metal/stalwart-tls.sh" "$stage/$top/deploy/bare-metal/stalwart-tls.sh"
     install -m 0755 "$REPO_ROOT/deploy/bare-metal/recover-login-tls.sh" "$stage/$top/deploy/bare-metal/recover-login-tls.sh"
+    install -m 0755 "$REPO_ROOT/deploy/bare-metal/redirect-console.sh" "$stage/$top/deploy/bare-metal/redirect-console.sh"
     chmod 0644 "$stage/$top/deploy/bare-metal/trustforge.service"
     chmod 0644 "$stage/$top/deploy/bare-metal/trustforge.env.example"
 
@@ -351,7 +353,8 @@ For an existing all-in-one deployment from 88744731, use the offline upgrade ins
 
 Read docs/BAREMETAL.md before installation. The all-in-one installer downloads dependencies,
 configures local DNS, PostgreSQL, Keycloak, step-ca and HTTPS, and switches the host resolver.
-Open https://api.trustforge.internal/ on your intranet. See docs/CONSOLE.md for sign-in instructions.
+Enter your internal DNS zone when prompted or pass --zone for unattended installation.
+Open https://api.<your-zone>/ on your intranet. See docs/CONSOLE.md for sign-in instructions.
 For the site-specific Nextcloud example see docs/nextcloud-10.0.0.13.md and docs/nextcloud-13.sh.
 EOF
     chmod 0644 "$stage/$top/README.md"

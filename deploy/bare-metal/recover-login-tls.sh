@@ -41,7 +41,10 @@ runuser -u trustforge -- test -w "$base/artifacts"
 runuser -u trustforge -- test -w "$base/enrollment"
 
 # Match the worker's initial job record. Do not edit failed jobs or active releases.
-db <<'SQL'
+api=$(awk '$1=="server_name"{sub(/;$/,"",$2);print $2;exit}' /etc/nginx/sites-enabled/trustforge-api.conf)
+oidc=$(awk '$1=="server_name"{sub(/;$/,"",$2);print $2;exit}' /etc/nginx/sites-enabled/trustforge-oidc.conf)
+[[ $api =~ ^[a-zA-Z0-9.-]+$ && $oidc =~ ^[a-zA-Z0-9.-]+$ ]]
+db -v api="$api" -v oidc="$oidc" <<'SQL'
 BEGIN;
 INSERT INTO certificate_jobs
  (id,service_id,requested_by,idempotency_key,created_at,state,version,attempt_count,execution_checkpoint)
@@ -54,8 +57,8 @@ CROSS JOIN LATERAL (
  WHERE j.service_id=s.id ORDER BY j.created_at DESC LIMIT 1
 ) last_job
 WHERE (s.name,to_jsonb(s.sans)) IN
- (('nginx-oidc','["id.trustforge.internal"]'::jsonb),
-  ('nginx-api','["api.trustforge.internal"]'::jsonb))
+ (('nginx-oidc',jsonb_build_array(:'oidc'::text)),
+  ('nginx-api',jsonb_build_array(:'api'::text)))
  AND s.enabled AND s.renewal_enabled AND v.certificate_not_after <= now()
  AND last_job.state IN ('Failed','FailedRolledBack','RollbackFailed','Succeeded','Cancelled')
  AND NOT EXISTS (SELECT 1 FROM certificate_revocations r WHERE r.job_id=v.job_id)
@@ -76,11 +79,11 @@ done
 echo "$rows"
 nginx -t
 systemctl reload nginx
-for host in id.trustforge.internal api.trustforge.internal; do
+for host in "$oidc" "$api"; do
     echo "$host"
     openssl s_client -connect 127.0.0.1:443 -servername "$host" </dev/null 2>/dev/null |
         openssl x509 -noout -subject -dates
 done
 check() { curl --noproxy '*' --cacert "$ca" --max-time 12 -fsS "$1" -o /dev/null -w 'HTTP %{http_code}\n'; }
-check https://id.trustforge.internal/realms/trustforge-dev/.well-known/openid-configuration
-check https://api.trustforge.internal/health/ready
+check "https://$oidc/realms/trustforge-dev/.well-known/openid-configuration"
+check "https://$api/health/ready"

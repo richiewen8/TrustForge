@@ -7,6 +7,7 @@ root = Path(__file__).resolve().parents[1]
 query = (root / "TrustForge.Persistence/Renewal/PostgresRenewalCandidateStore.cs").read_text().split('"""')[1]
 query = query.replace("@requested_by", "'renewal-scheduler'").replace("@now", "now()").replace("@minimum_interval", "interval '1 hour'")
 rescue = (root / "deploy/bare-metal/recover-login-tls.sh").read_text().split("<<'SQL'\n")[1].split("\nSQL")[0]
+rescue = "\\set api api.trustforge.internal\n\\set oidc id.trustforge.internal\n" + rescue
 container = subprocess.check_output(["docker", "run", "--rm", "-d", "--network=none",
     "-e", "POSTGRES_HOST_AUTH_METHOD=trust", "postgres:17-alpine"], text=True).strip()
 

@@ -5,6 +5,7 @@ const roles={PlatformAdmin:'平台管理员',CertificateOperator:'证书操作�
 const pages={
  home:['工作台','查看证书有效期与最近的签发任务','M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z'],
  cert:['证书管理','申请和部署证书，下载公开证书或完整证书链','M5 20H3V3h18v17h-2M7 7h10M8 11h8M9 16a3 3 0 1 0 6 0 3 3 0 1 0-6 0M10 19v4l2-1 2 1v-4'],
+ health:['证书健康检查','核对在线证书、自动续期、失败重试与告警投递','M2 12h5l3-8 4 16 3-8h5'],
  renew:['自动续期','按服务设置到期前的提前量，关闭后仍可手动申请','M3 11a9 9 0 0 1 16-5l2 3M21 4v5h-5M21 13a9 9 0 0 1-16 5l-2-3M3 20v-5h5'],
  jobs:['签发任务','最近 80 条手动申请与自动续期任务','M7 5H4v16h16V5h-3M8 3h8v4H8zM8 11h8M8 16h6'],
  dns:['DNS 管理','管理授权区域的 A、AAAA、CNAME 和 TXT 记录','M2 12a10 10 0 1 0 20 0 10 10 0 1 0-20 0M2 12h20M12 2q-9 10 0 20 9-10 0-20'],
@@ -13,6 +14,8 @@ const pages={
 };
 const states={Queued:'排队中',Connecting:'连接中',GeneratingCsr:'生成请求',CreatingOrder:'创建订单',AwaitingChallenge:'验证域名',Signing:'签发中',Staging:'准备部署',Activating:'启用中',Verifying:'验证中',Succeeded:'已完成',Failed:'失败',FailedRolledBack:'已回滚',RollbackFailed:'回滚失败',Cancelled:'已取消'};
 let session,refreshing,model,services=[],certs=[],jobs=[],admin,operator,page='home',zone='',records=[],users=[],offset=0,query='',epoch=0,poll,timer;
+const secureSession=location.protocol==='https:';
+let health=new Map(),scan=0,scanning=false;
 const icon=k=>'<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="'+pages[k][2]+'"/></svg>';
 const btn=(a,label,id='',style='link')=>'<button type="button" class="'+style+'" data-action="'+a+'" data-id="'+esc(id)+'">'+esc(label)+'</button>';
 const tag=(label,tone='')=>'<span class="tag '+tone+'">'+esc(label)+'</span>';
@@ -24,21 +27,24 @@ const row=(...cells)=>'<tr>'+cells.map(c=>'<td class="wrap">'+c+'</td>').join(''
 const nameOf=s=>'<strong>'+esc(s.name)+'</strong><small>'+esc(s.sans.join(' · '))+'</small>';
 function toast(text){clearTimeout(timer);$('#toast').textContent=text;$('#toast').hidden=false;timer=setTimeout(()=>$('#toast').hidden=true,5000)}
 function reset(){
+ scan++;scanning=false;health.clear();refreshing=null;
+ try{sessionStorage.removeItem('trustforge.page')}catch{}
  epoch++;clearTimeout(poll);session=null;model=null;services=[];jobs=[];certs=[];records=[];users=[];page='home';zone='';query='';offset=0;
  $('dialog').close();$('#fields').replaceChildren();$('#content').replaceChildren();$('#app').hidden=true;$('#login').hidden=false;
 }
 async function login(body){
- const r=await fetch('/api/v1/session',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+ const r=await fetch('/api/v1/session'+(secureSession?'/browser':''),{method:'POST',headers:{'Content-Type':'application/json','X-TrustForge-Console':'1'},body:JSON.stringify(body)});
+ if(body.restore&&r.status===401)return null;
  if(!r.ok)throw Error(r.status===401?'账号或密码错误，或登录已过期':r.status===429?'登录过于频繁，请稍后再试':'本地身份服务连接失败');
  if(body.logout)return;
- const t=await r.json();return {...t,sso:!!body.sso,until:Date.now()+1000*(t.seconds-30)};
+ const t=await r.json();return {...t,sso:t.sso??!!body.sso,until:Date.now()+1000*(t.seconds-30)};
 }
 async function api(path,method='GET',data,key){
  if(!session)throw Error('请先登录');
  const current=session;
  if(current.until<Date.now()){
-  refreshing??=login({refreshToken:current.refresh,sso:current.sso}).finally(()=>refreshing=null);
-  try{const t=await refreshing;if(session===current)session=t}
+  refreshing??=login(secureSession?{restore:true}:{refreshToken:current.refresh,sso:current.sso}).finally(()=>refreshing=null);
+  try{const t=await refreshing;if(!t||t.generation!==current.generation)throw Error('会话已变更，请重新登录');if(session===current)session=t}
   catch(e){if(session===current)reset();throw e}
  }
  const token=session?.access;
@@ -63,7 +69,10 @@ $('#signin').onsubmit=async e=>{
  catch(err){reset();f.querySelector('output').textContent=err.message}
  finally{f.querySelector('button').disabled=false}
 };
-$('#logout').onclick=()=>{const {refresh:refreshToken,sso}=session;reset();if(refreshToken)login({refreshToken,sso,logout:true}).catch(()=>{})};
+$('#logout').onclick=async()=>{
+ const {refresh:refreshToken,sso}=session;reset();
+ try{await login({refreshToken,sso,logout:true})}catch{$('#signin output').textContent='无法确认服务器已退出，请关闭浏览器并检查连接'}
+};
 
 async function configureSso(){
  const params=new URLSearchParams(location.hash.slice(1));
@@ -109,9 +118,24 @@ async function configureSso(){
   if(callback){reset();fail('单点登录失败，请检查平台角色并重新登录')}
  }finally{if(callback)form.querySelector('button').disabled=false}
 }
-configureSso();
+async function start(){
+ const hash=new URLSearchParams(location.hash.slice(1));
+ if(secureSession&&!hash.has('code')&&!hash.has('error')){
+  $('#login').hidden=true;
+  try{
+   session=await login({restore:true});
+   if(session){
+    try{const last=sessionStorage.getItem('trustforge.page');if(Object.hasOwn(pages,last))page=last}catch{}
+    await load();return;
+   }
+  }catch(e){if(model){toast(e.message);return}reset();$('#signin output').textContent=e.message}
+  $('#login').hidden=false;
+ }
+ await configureSso();
+}
+start();
 $('#menu').onclick=()=>$('aside').classList.toggle('open');
-$('#reload').onclick=()=>load().catch(e=>toast(e.message));
+$('#reload').onclick=()=>load().then(()=>page==='health'&&inspectAll()).catch(e=>toast(e.message));
 function nav(){
  $('nav').innerHTML=Object.keys(pages).filter(k=>admin||!['dns','users'].includes(k)).map(k=>
   (k==='cert'?'<small>证书服务</small>':k===(admin?'dns':'server')?'<small>基础设施</small>':'')+
@@ -125,6 +149,7 @@ async function load(){
  const m=await api('console');if(id!==epoch)return;
  model=m;({services,certificates:certs,jobs}=m.inventory);admin=m.roles.includes('PlatformAdmin');operator=admin||m.roles.includes('CertificateOperator');
  if(!admin&&['users','dns'].includes(page))page='home';
+ try{sessionStorage.setItem('trustforge.page',page)}catch{}
  $('#app').hidden=false;$('#login').hidden=true;nav();
  $('#actions').innerHTML='';$('#content').innerHTML='<div class="empty">正在加载…</div>';
  try{
@@ -149,13 +174,79 @@ function certStatus(c){
  return t<=0?['已过期','bad']:t<=30*86400000?['30 天内到期','warn']:['有效','good'];
 }
 const applications={'trustforge-web':'TrustForge · 审计员',nextcloud:'Nextcloud',stalwart:'Stalwart 邮箱',technitium:'Technitium DNS'};
+const delivery={Delivered:'已投递',Pending:'待投递',Failed:'投递失败'};
+const abnormal=r=>!!r&&(r.error||r.issues.length||r.live.some(x=>x.issues.length));
+function healthPanel(actions,search){
+ const results=services.map(s=>health.get(s.id)).filter(Boolean);
+ const total=services.length,errors=results.filter(abnormal).length,active=results.filter(r=>r.running).length;
+ actions.innerHTML=scanning?tag('正在检查 '+results.length+' / '+total,'warn'):btn('inspect','检查全部服务器','','primary');
+ const summary=[['server','已检查',results.length+' / '+total],['health','需要处理',errors],['jobs','任务进行中',active],
+  ['renew','已启用 30 天续期',results.filter(r=>r.enabled&&r.renewalEnabled&&r.leadDays===30).length]];
+ const metrics='<div class="metrics">'+summary.map(([k,label,n])=>'<div class="metric">'+icon(k)+label+'<b>'+n+'</b></div>').join('')+'</div>';
+ const rows=services.map(s=>{
+  const r=health.get(s.id);
+  const check=scanning?'':btn('inspect','检查',s.id);
+  if(!r||r.error)return row(nameOf(s),r?tag(r.error,'bad'):tag(scanning?'检查中':'待检查'),'—','—','—',check);
+  const renew=tag(r.enabled&&r.renewalEnabled?'提前 '+Number(r.leadDays.toFixed(3))+' 天':'未启用',r.enabled&&r.renewalEnabled&&r.leadDays===30?'good':'warn')+
+   '<small>进入窗口<br>'+date(r.due)+'</small>';
+  const retry=r.retry?tag(states[r.retry.state]||r.retry.state,r.retry.state==='Succeeded'?'good':'warn'):
+   r.next?tag('最早可重试','warn')+'<small>'+date(r.next)+'</small>':r.lastFailure?'无关联重试':'暂无失败记录';
+  const alert=r.failureAlert||r.lastAlert;
+  const state=abnormal(r)?tag('需处理','bad'):r.running?tag('执行中','warn'):tag('正常','good');
+  const live=r.live.map(x=>'<small>'+esc(x.domain)+' · '+x.port+'</small>'+
+   (x.days!=null?'<strong>'+x.days+' 天</strong> · '+(Date.parse(x.expires)<=Date.now()?'已过期':'剩余 '+Math.floor((Date.parse(x.expires)-Date.now())/86400000)+' 天')+'<small>'+date(x.expires)+'</small>':'')+
+   (x.issues.length?tag(x.issues.join('、'),'bad'):tag('验证通过','good'))).join('<hr>')||'未取得在线证书';
+  return row(nameOf(s)+state+'<small>'+esc(r.issues.join(' · '))+'</small><small>'+date(r.checkedAt)+'</small>',live,renew,
+   retry+'<small>最近任务 · '+esc(states[r.latest?.state]||'暂无')+'</small>',
+   alert?tag(delivery[alert.deliveryState]||alert.deliveryState,alert.deliveryState==='Delivered'?'good':'warn')+'<small>'+date(alert.occurredAt)+'</small>':'暂无告警',
+   btn('report','详情',s.id)+check+(operator&&!scanning&&(r.repair.issue||r.repair.policy)?btn('repair','一键修复',s.id,'primary'):''));
+ });
+ return metrics+table('服务检查结果','服务 / 检查时间|在线证书 / 到期时间|自动续期|失败重试|告警|操作',rows,search)+
+  '<p>按登记地址与域名验证证书。检查不会修改服务器。重试和告警显示最近一次自动续期失败的记录，详情中可查看错误阶段及指纹。</p>';
+}
+async function inspectAll(id){
+ if(scanning)return;
+ const run=++scan,queue=services.filter(s=>!id||s.id===id);
+ scanning=true;
+ for(const s of queue)health.delete(s.id);
+ function paint(){
+  if(page!=='health'||run!==scan||!session)return;
+  const filter=$('#filter')?.value||'';
+  render();
+  if(filter){$('#filter').value=filter;$('#filter').oninput({target:$('#filter')})}
+ }
+ paint();
+ async function worker(){
+  while(queue.length&&run===scan&&session){
+   const s=queue.shift();
+   let result;
+   try{result=await api('services/'+s.id+'/health','POST')}catch(e){result={error:e.message}}
+   if(run!==scan)return;
+   health.set(s.id,result);paint();
+  }
+ }
+ try{await Promise.all(Array.from({length:4},worker))}
+ finally{if(run===scan){scanning=false;paint()}}
+}
+function reportHtml(r){
+ const job=j=>j?esc(states[j.state]||j.state)+' · '+date(j.createdAt)+'<small>'+esc(j.failureStage)+' '+esc(j.id)+'</small>':'无';
+ const alert=a=>a?esc(a.kind)+' · '+esc(delivery[a.deliveryState]||a.deliveryState)+' · '+a.attemptCount+' 次 · '+date(a.occurredAt):'无';
+ return '<p>后台证书到期 '+date(r.expires)+'</p><code class="wrap">'+esc(r.fingerprint||'无活动证书')+'</code>'+
+  r.live.map(x=>'<p>'+esc(x.domain)+' · '+x.port+' · '+esc(x.issues.join('，')||'验证通过')+'</p><code class="wrap">'+esc(x.fingerprint||'未取得指纹')+'</code>').join('')+
+  '<p>每 '+r.scanMinutes+' 分钟扫描，自动任务结束后至少间隔 '+r.retryMinutes+' 分钟。</p>'+
+  '<p>最近任务　'+job(r.latest)+'</p><p>最近自动续期失败　'+job(r.lastFailure)+'</p><p>关联重试　'+job(r.retry)+'</p>'+
+  '<p>失败告警　'+alert(r.failureAlert)+'</p><p>最新告警　'+alert(r.lastAlert)+'</p>'+
+  '<p>端口不通请检查开机状态、防火墙和监听配置。投递失败请检查内网告警接收端。无失败记录时无法从历史确认重试是否执行。</p>';
+}
 function render(){
  const main=$('#content'), actions=$('#actions');
  let html=!model.worker&&['home','cert','renew'].includes(page)?'<div class="notice">证书任务处理器未启用，新任务将等待处理。</div>':'';
  const search='<input id="filter" type="search" placeholder="搜索名称、域名或地址" aria-label="筛选列表">';
+ if(page==='health')html+=healthPanel(actions,search);
  if(['home','cert'].includes(page)){
   if(operator)actions.innerHTML=btn('issue','＋ 申请证书','','primary');
   if(page==='home'){
+   actions.innerHTML+=btn('go','证书健康检查','health');
    const risks=certs.filter(c=>certStatus(c)[1]!=='good').length;
    html+='<div class="metrics">'+[['server','托管服务',services.length,'按部署目标统计'],['cert','已部署证书',certs.length,'当前部署版本'],['renew','自动续期',services.filter(s=>s.enabled&&s.renewalEnabled).length,'已启用的服务'],['jobs','需要关注',risks,'临近到期、过期或吊销']].map(([k,t,n,h])=>'<div class="metric">'+icon(k)+t+'<b>'+n+'</b><small>'+h+'</small></div>').join('')+'</div>';
   }
@@ -191,8 +282,8 @@ function render(){
     r.checkedAt?date(r.checkedAt):'签发后自动验证',r.checkedAt?btn('httpsCheck','重新验证',r.pair.serviceId):'')));
  }
  if(page==='dns'){
-  actions.innerHTML=zone?btn('add','＋ 添加域名记录','','primary'):'';
-  html+=zone?'<p>添加子域名时只填主机名，例如填写 nas 即可创建 nas.'+esc(zone)+'。独立区域请在 Technitium 中创建并授权。</p>':'<p>请先配置 Technitium DNS 授权区域。</p>';
+  actions.innerHTML=btn('newZone','＋ 新增域名区域','',zone?'':'primary')+(zone?btn('add','＋ 添加域名记录','','primary'):'');
+  html+=zone?'<p>添加子域名时只填主机名，例如填写 nas 即可创建 nas.'+esc(zone)+'。管理其他独立域名，请新增域名区域。</p>':'<p>请先新增域名区域。</p>';
   html+=table(zone||'未配置授权区域','域名|类型|记录值|TTL（秒）|操作',records.map((r,i)=>row(esc(r.name),tag(r.type),esc(r.value),r.ttl,r.locked?'受保护':btn('update','编辑',i)+btn('delete','删除',i,'link danger'))),'<select id="zone" aria-label="解析区域">'+model.zones.map(z=>'<option '+(z===zone?'selected':'')+'>'+esc(z)+'</option>').join('')+'</select>'+search);
  }
  if(page==='users'){
@@ -313,6 +404,27 @@ function saveFile(blob,name){
 async function act(a,id){
  const s=services.find(v=>v.id===id),c=certs.find(v=>v.serviceId===id),u=users.rows?.find(v=>v.id===id);
  const path='services/'+id;
+ if(a==='newZone')return modal('新增域名区域',
+  field('zone','内网主域名','','text','required maxlength="253" placeholder="例如 corp.internal"')+
+  '<p>创建独立的主区域，授权平台管理记录及证书验证。已有区域只尝试接入，不覆盖原权限。请确认该域名由你管理，避免遮蔽现有解析。</p>'+
+  '<p>不会更改当前后台和登录地址。创建后请继续添加 A 记录。</p>','创建并接入',async d=>{
+   const added=await api('admin/dns/zones','POST',{zone:d.zone.trim()});
+   zone=added.zone;return (added.existing?'已接入 ':'已创建 ')+zone;
+  });
+ if(a==='inspect')return inspectAll(id);
+ if(a==='report')return modal('检查详情 · '+s.name,reportHtml(health.get(id)));
+ if(a==='repair'){
+  const r=health.get(id),plan=r.repair;
+  return modal('修复确认 · '+s.name,nameOf(s)+
+   (plan.policy?'<p>启用自动续期，并将提前时间设为 30 天，覆盖原有提前量。</p>':'')+
+   (plan.issue?'<p>申请新证书并部署到该服务，将重载目标服务。任务结束后请重新检查各端口。</p>':'')+
+   '<p>不会修改 DNS、网络或告警接收端。</p>','确认修复',async()=>{
+    const result=await api(path+'/health/repair','POST',plan);
+    health.delete(id);
+    if(result.jobId){page='jobs';return '已提交修复任务 '+result.jobId}
+    await inspectAll(id);return '策略已更新，已重新检查';
+   });
+ }
  if(a==='go'){page=id;$('aside').classList.remove('open');window.scrollTo(0,0);return load()}
  if(a==='create')return serviceForm();
  if(a==='httpsCheck')return verifyForm(id);
@@ -360,7 +472,8 @@ async function act(a,id){
    (add?field('host','主机记录（根域名填 @）')+select('type','类型',{A:'A',AAAA:'AAAA',CNAME:'CNAME',TXT:'TXT'}):'<h3>'+esc(r.name)+' · '+esc(r.type)+'</h3>')+
    (del?'<pre>'+esc(r.value)+'</pre><p class="danger">删除后该记录将不再提供解析。</p>':field('value','记录值',r.value)+field('ttl','TTL（秒）',r.ttl??300,'number','required min="1"')),
    del?'确认删除':'保存',async d=>{
-    const h=d.host||host;
+    const h=(d.host||host).trim().toLowerCase().replace(/\.$/,'');
+    if(add&&(h===zone||h.endsWith('.'+zone)))throw Error('请只填写主机名，如 nas；根域名请填 @');
     await api('admin/dns','POST',{zone,name:add?(h==='@'?zone:h+'.'+zone):r.name,type:d.type||r.type,value:d.value??r.value,previous:r.value,ttl:+(d.ttl||r.ttl),action:a});return 'DNS 记录已更新';
    });
  }

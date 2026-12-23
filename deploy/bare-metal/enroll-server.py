@@ -67,7 +67,7 @@ def private(address):
                ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 
 
-def configure_dns(server, zone, check, expected):
+def configure_dns(server, zone, check, expected, zones=None):
     if not (private(server) and private(expected) and valid_domain(zone)
             and valid_domain(check) and check.endswith("." + zone)):
         raise Problem("请检查主机 DNS、区域和验证记录")
@@ -83,7 +83,10 @@ def configure_dns(server, zone, check, expected):
         tmp = RESOLV.with_name(".tf-resolv-" + str(os.getpid()))
         tmp.symlink_to(target)
         os.replace(tmp, RESOLV)
-    config = f"[Resolve]\nDNS={server}\nDomains=~{zone}\n".encode()
+    routes = list(dict.fromkeys([zone, *(zones or [])]))
+    if not all(valid_domain(item) for item in routes):
+        raise Problem("无效的 DNS 路由区域")
+    config = f"[Resolve]\nDNS={server}\nDomains={' '.join('~'+item for item in routes)}\n".encode()
     changed = previous != config or changed_link
     try:
         if changed:
@@ -331,7 +334,7 @@ def enroll(data):
         test_web(web)
         plan(sites(web), web, data["domain"], "/etc/trustforge/tls/probe/current")
         return web
-    configure_dns(data["dns"], data["zone"], data["domain"], data["expected"])
+    configure_dns(data["dns"], data["zone"], data["domain"], data["expected"], data.get("zones"))
     if data.get("rootCa"):
         install_ca(data)
     if data["mode"] == "install":

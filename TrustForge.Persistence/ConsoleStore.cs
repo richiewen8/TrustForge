@@ -1,10 +1,57 @@
 using Microsoft.EntityFrameworkCore;
 using TrustForge.Persistence.ManagedServices;
+using TrustForge.Core.ManagedServices;
+using TrustForge.Core.Renewal;
 
 namespace TrustForge.Persistence;
 
+public record HealthJob(Guid Id, string State, string? FailureStage, DateTimeOffset CreatedAt, DateTimeOffset? FinishedAt);
+public record HealthAlert(string Kind, string Severity, string DeliveryState, DateTimeOffset OccurredAt, int AttemptCount);
+public record HealthSnapshot(ManagedService Service, string? Fingerprint, DateTimeOffset? Expires, bool Revoked,
+    HealthJob? Latest, HealthJob? LastFailure, HealthJob? Retry, HealthAlert? FailureAlert, HealthAlert? LastAlert);
+
 public sealed class ConsoleStore(IDbContextFactory<TrustForgeDbContext> factory)
 {
+    public async Task<bool> RepairPolicyAsync(Guid id, CancellationToken ct)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.ManagedServices.Where(s => s.Id == id && s.Enabled)
+            .ExecuteUpdateAsync(set => set.SetProperty(s => s.RenewalEnabled, true)
+                .SetProperty(s => s.RenewalLeadTime, TimeSpan.FromDays(30))
+                .SetProperty(s => s.UpdatedAt, DateTimeOffset.UtcNow), ct) == 1;
+    }
+
+    public async Task<HealthSnapshot?> HealthAsync(Guid id, CancellationToken ct)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var s = await db.ManagedServices.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id, ct);
+        if (s == null) return null;
+        var active = await db.DeploymentVersions.Where(v => v.ServiceId == id && v.Status == "Active")
+            .Select(v => new { v.Fingerprint, v.CertificateNotAfter,
+                Revoked = db.CertificateRevocations.Any(r => r.JobId == v.JobId) }).SingleOrDefaultAsync(ct);
+        var jobs = db.CertificateJobs.AsNoTracking().Where(j => j.ServiceId == id).OrderByDescending(j => j.CreatedAt);
+        var latest = await jobs.FirstOrDefaultAsync(ct);
+        var failure = await jobs.FirstOrDefaultAsync(j => j.RequestedBy == CertificateRenewal.RequestedBy &&
+            (j.State == "Failed" || j.State == "FailedRolledBack" || j.State == "RollbackFailed"), ct);
+        var alerts = db.CertificateAlerts.Where(a => a.ServiceId == id).OrderByDescending(a => a.OccurredAt);
+        var lastAlert = await alerts.FirstOrDefaultAsync(ct);
+        CertificateJobs.CertificateJobRecord? retry = null;
+        CertificateAlerts.CertificateAlertRecord? failureAlert = null;
+        if (failure != null)
+        {
+            var key = failure.IdempotencyKey.Split("-retry-", 2)[0] + $"-retry-{failure.Id:N}";
+            retry = await jobs.FirstOrDefaultAsync(j => j.RequestedBy == CertificateRenewal.RequestedBy && j.IdempotencyKey == key, ct);
+            failureAlert = await alerts.FirstOrDefaultAsync(a => a.JobId == failure.Id &&
+                (a.Kind == "JobFailed" || a.Kind == "DeploymentRolledBack" || a.Kind == "RollbackFailed"), ct);
+        }
+        static HealthJob? Job(CertificateJobs.CertificateJobRecord? j) => j == null ? null :
+            new(j.Id, j.State, j.FailureStage, j.CreatedAt, j.FinishedAt);
+        static HealthAlert? Alert(CertificateAlerts.CertificateAlertRecord? a) => a == null ? null :
+            new(a.Kind, a.Severity, a.DeliveryState, a.OccurredAt, a.AttemptCount);
+        return new(PostgresManagedServiceStore.ToDomain(s), active?.Fingerprint, active?.CertificateNotAfter,
+            active?.Revoked ?? false, Job(latest), Job(failure), Job(retry), Alert(failureAlert), Alert(lastAlert));
+    }
+
     public async Task<TrustForge.Core.ManagedServices.ManagedService[]> FindDomainAsync(string domain, CancellationToken ct)
     {
         await using var db = await factory.CreateDbContextAsync(ct);

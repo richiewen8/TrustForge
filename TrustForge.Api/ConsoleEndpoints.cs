@@ -26,7 +26,14 @@ internal static class ConsoleEndpoints
         services.AddHttpClient("ConsoleIdentity", c => c.Timeout = TimeSpan.FromSeconds(12))
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
         services.AddScoped<ConsoleIdentity>();
+        services.AddSingleton<ConsoleSessions>();
+        services.AddScoped<CertificateHealth>();
         services.AddScoped<TechnitiumDnsChallengeProvider>();
+        services.PostConfigure<TechnitiumDnsOptions>(TechnitiumDnsChallengeProvider.LoadConsoleZones);
+        services.AddHttpClient("ZoneSetup", c => c.Timeout = TimeSpan.FromSeconds(8))
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler {
+                AllowAutoRedirect = false, UseCookies = false, UseProxy = false
+            });
         services.AddScoped<ServerEnrollment>();
         services.AddScoped<EnrollmentChecks>();
         services.AddHostedService<EnrollmentMonitor>();
@@ -55,11 +62,20 @@ internal static class ConsoleEndpoints
             return identity.SsoSettings();
         }).AllowAnonymous();
 
+        api.MapPost("/session/browser", (ConsoleLogin body, ConsoleIdentity identity, ConsoleSessions sessions,
+            HttpContext ctx, CancellationToken ct) => sessions.Handle(ctx, body, identity, ct))
+            .AllowAnonymous().RequireRateLimiting("console-login");
         api.MapPost("/session", (ConsoleLogin body, ConsoleIdentity identity, HttpContext ctx, CancellationToken ct) =>
         {
             ctx.Response.Headers.CacheControl = "no-store";
             return identity.LoginAsync(body, ct);
         }).AllowAnonymous().RequireRateLimiting("console-login");
+
+        api.MapPost("/services/{id:guid}/health", (Guid id, CertificateHealth health, CancellationToken ct) =>
+            health.Check(id, ct)).RequireAuthorization("CertificateReader");
+        api.MapPost("/services/{id:guid}/health/repair", (Guid id, RepairRequest request, ClaimsPrincipal user,
+            CertificateHealth health, CertificateJobCoordinator coordinator, CancellationToken ct) =>
+            health.Repair(id, request, user, coordinator, ct)).RequireAuthorization("CertificateOperator");
 
         api.MapGet("/console", async (ClaimsPrincipal user, ConsoleStore store, IOptions<TechnitiumDnsOptions> dns,
             IConfiguration config, EnrollmentChecks checks, CancellationToken ct) => Results.Ok(new {
@@ -129,6 +145,8 @@ internal static class ConsoleEndpoints
             }
             catch (InvalidOperationException e) { return Results.BadRequest(new { error = e.Message }); }
         });
+        admin.MapPost("/dns/zones", (NewZone body, TechnitiumDnsChallengeProvider dns, IConfiguration config,
+            CancellationToken ct) => dns.CreateZoneAsync(body, config, ct));
         admin.MapGet("/dns", (string zone, TechnitiumDnsChallengeProvider dns, CancellationToken ct) =>
             dns.ConsoleRecordsAsync(zone, null, ct));
         admin.MapPost("/dns", (ConsoleRecord record, TechnitiumDnsChallengeProvider dns, CancellationToken ct) =>

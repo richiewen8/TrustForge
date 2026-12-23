@@ -4,7 +4,8 @@ public sealed class TechnitiumDnsOptions
 {
     public string? BaseUrl { get; init; }
     public string? ApiTokenSecretRef { get; init; }
-    public string[] AllowedZones { get; init; } = [];
+    private volatile string[] _zones = [];
+    public string[] AllowedZones { get => _zones; set => _zones = value; }
     public string ResolverAddress { get; init; } = "127.0.0.1";
     public int ResolverPort { get; init; } = 53;
     public int RecordTtlSeconds { get; init; } = 60;

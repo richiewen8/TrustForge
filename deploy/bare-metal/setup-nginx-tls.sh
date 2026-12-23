@@ -94,6 +94,13 @@ write_nginx_site() {
     local name=$1 domain=$2 upstream=$3
     cat >/etc/nginx/sites-available/trustforge-"${name}".conf <<EOF
 server {
+    listen 80;
+    listen [::]:80;
+    server_name ${domain};
+    return 308 https://${domain}\$request_uri;
+}
+
+server {
     listen 443 ssl;
     listen [::]:443 ssl;
     http2 on;

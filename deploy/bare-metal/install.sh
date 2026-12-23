@@ -51,7 +51,7 @@ USE_APT_STEP_CA=0
 WITH_LOCAL_OIDC=0
 WITH_ACME_DNS=0
 WITH_SELF_TLS=0
-SETUP_ZONE=trustforge.internal
+SETUP_ZONE=
 API_DOMAIN=
 CA_DOMAIN=
 OIDC_DOMAIN=
@@ -100,7 +100,7 @@ Options:
   --check-only             Run the read-only preflight, then exit. No build, no changes.
   --dry-run                Preflight, then print the ordered mutation plan and exit.
                            Issues read-only network probes; leaves no state behind.
-  --yes                    Never prompt.
+  --yes                    Skip confirmation. Supply --zone for unattended all-in-one installation.
   --resume-config          Resume an interrupted package installation before first service start.
                            Use the original --package-file and the corrected deployment scripts.
   --resume-oidc            Repair local Keycloak data permissions and finish interrupted
@@ -131,7 +131,7 @@ Options:
   --with-acme-dns          Also configure Technitium challenge zone, API token, and ACME worker.
   --with-self-tls          Also install local trustforge-certctl and Nginx HTTPS reverse proxy.
   --all-in-one             Install local DNS, PostgreSQL, Keycloak, step-ca and HTTPS proxy in one run.
-  --zone ZONE              Challenge DNS zone for --with-acme-dns (default: trustforge.internal).
+  --zone ZONE              Internal DNS zone. Required without a terminal for --all-in-one.
   --api-domain FQDN        HTTPS domain for TrustForge API (default: api.<zone>).
   --ca-domain FQDN         HTTPS domain for local step-ca (default: ca.<zone>).
   --oidc-domain FQDN       HTTPS domain for local OIDC (default: id.<zone>).
@@ -1204,6 +1204,9 @@ write_state() {
 {
   "installedAt": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
   "release": "$release_id",
+  "primaryZone": "$SETUP_ZONE",
+  "apiDomain": "$API_DOMAIN",
+  "oidcDomain": "$OIDC_DOMAIN",
   "installMode": "$mode",
   "sourceRoot": "$src_root",
   "technitiumLibrary": "$lib_dir",
@@ -1279,7 +1282,7 @@ stage_support_files() {
 
     local f
     for f in install.sh common.sh setup-step-ca.sh setup-oidc.sh setup-acme-dns.sh \
-             install-target-helper.sh setup-nginx-tls.sh enroll-server.py https-check.py setup-identity.py connect-dns-sso.py stalwart-tls.sh recover-login-tls.sh; do
+             install-target-helper.sh setup-nginx-tls.sh enroll-server.py https-check.py setup-identity.py connect-dns-sso.py stalwart-tls.sh recover-login-tls.sh redirect-console.sh; do
         if [[ -f $DEPLOY_DIR/$f ]]; then
             install -m 0755 -o root -g root "$DEPLOY_DIR/$f" "$APP_ROOT/deploy/bare-metal/$f"
         fi
@@ -1395,10 +1398,13 @@ resume_oidc() {
     require_root_and_systemd
     require_ubuntu_2604
     local kc=/opt/keycloak path
-    local issuer=https://id.trustforge.internal/realms/trustforge-dev
+    local issuer
     local discovery=/realms/trustforge-dev/.well-known/openid-configuration
-    API_DOMAIN=api.trustforge.internal
-    OIDC_DOMAIN=id.trustforge.internal
+    SETUP_ZONE=$(awk -F= '$1=="TechnitiumDns__AllowedZones__0"{print $2;exit}' "$ENV_FILE")
+    API_DOMAIN=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("apiDomain",""))' "$STATE_FILE")
+    OIDC_DOMAIN=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("oidcDomain",""))' "$STATE_FILE")
+    configure_domains
+    issuer="https://$OIDC_DOMAIN/realms/trustforge-dev"
     WITH_LOCAL_OIDC=1
     WITH_SELF_TLS=1
     FREE_PORT_53=1
@@ -1450,6 +1456,51 @@ resume_oidc() {
     ok "HTTPS ready at https://$API_DOMAIN and https://$OIDC_DOMAIN"
 }
 
+valid_dns_name() {
+    local pattern='^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$'
+    [[ ${#1} -le 253 && $1 =~ $pattern && $1 != *.arpa && $1 != *.localhost ]]
+}
+
+configure_domains() {
+    local value
+    if [[ -z $SETUP_ZONE && $RESUME_CONFIG == 1 && -r $ENV_FILE ]]; then
+        SETUP_ZONE=$(awk -F= '$1=="TechnitiumDns__AllowedZones__0"{print $2;exit}' "$ENV_FILE")
+    fi
+    if (( WITH_LOCAL_OIDC || WITH_STEP_CA || WITH_SELF_TLS || WITH_ACME_DNS )); then
+        if [[ -z $SETUP_ZONE && ( $CHECK_ONLY == 1 || $DRY_RUN == 1 ) ]]; then
+            SETUP_ZONE=example.internal
+            log "仅预检使用 example.internal，实际安装请指定 --zone"
+        fi
+        while [[ -z $SETUP_ZONE ]]; do
+            [[ -t 0 ]] || die "无人值守安装请指定 --zone，例如 --zone corp.internal"
+            read -r -p '请输入内网主域名（例如 corp.internal，不含 https://）: ' value ||
+                die "未读取到域名，请使用 --zone"
+            value=${value,,}
+            if valid_dns_name "${value%.}"; then SETUP_ZONE=${value%.}; else echo '域名格式错误，请重新输入'; fi
+        done
+    fi
+    if [[ -z $SETUP_ZONE ]]; then
+        for value in "$API_DOMAIN" "$OIDC_DOMAIN" "$CA_DOMAIN"; do
+            [[ -z $value ]] || valid_dns_name "$value" || die "无效的主机名"
+        done
+        return 0
+    fi
+    SETUP_ZONE=${SETUP_ZONE,,}
+    SETUP_ZONE=${SETUP_ZONE%.}
+    valid_dns_name "$SETUP_ZONE" || die "无效的内网主域名"
+    API_DOMAIN=${API_DOMAIN:-api.$SETUP_ZONE}
+    CA_DOMAIN=${CA_DOMAIN:-ca.$SETUP_ZONE}
+    OIDC_DOMAIN=${OIDC_DOMAIN:-id.$SETUP_ZONE}
+    for value in "$API_DOMAIN" "$OIDC_DOMAIN" "$CA_DOMAIN"; do
+        valid_dns_name "$value" || die "无效的主机名 $value"
+        if [[ $WITH_ACME_DNS == 1 && $value != *."$SETUP_ZONE" ]]; then die "主机名 $value 必须属于 $SETUP_ZONE"; fi
+    done
+    [[ $API_DOMAIN != "$OIDC_DOMAIN" && $API_DOMAIN != "$CA_DOMAIN" && $CA_DOMAIN != "$OIDC_DOMAIN" ]] ||
+        die "API、登录和 CA 域名不能重复"
+    [[ -n $ADMIN_EMAIL ]] || ADMIN_EMAIL="ops@${SETUP_ZONE}"
+    log "内网主域名 $SETUP_ZONE  管理后台 $API_DOMAIN  登录 $OIDC_DOMAIN  证书服务 $CA_DOMAIN"
+}
+
 main() {
     if [[ ${1:-} == --resume-oidc ]]; then
         [[ $# == 1 ]] || die "use --resume-oidc alone."
@@ -1466,10 +1517,7 @@ main() {
         return $?
     fi
 
-    [[ -n $API_DOMAIN ]] || API_DOMAIN="api.${SETUP_ZONE}"
-    [[ -n $CA_DOMAIN ]] || CA_DOMAIN="ca.${SETUP_ZONE}"
-    [[ -n $OIDC_DOMAIN ]] || OIDC_DOMAIN="id.${SETUP_ZONE}"
-    [[ -n $ADMIN_EMAIL ]] || ADMIN_EMAIL="ops@${SETUP_ZONE}"
+    configure_domains
 
     if [[ $WITH_LOCAL_OIDC -eq 1 ]]; then
         [[ -n $OIDC_AUTHORITY ]] || OIDC_AUTHORITY="https://${OIDC_DOMAIN}/realms/trustforge-dev"

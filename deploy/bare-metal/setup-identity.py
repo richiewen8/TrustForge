@@ -250,17 +250,20 @@ def mapper(name, provider, config):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--zone',default='trustforge.internal')
+    parser.add_argument('--zone')
     parser.add_argument('--api-domain')
     parser.add_argument('--port',type=int,default=8280)
     parser.add_argument('--repair-login', choices=list(APPS), help='仅修复指定应用的浏览器子流程')
     parser.add_argument('--repair-nextcloud-scopes',action='store_true',help='只核对和补齐 tf-nextcloud 缺失的 email/profile 作用域')
     parser.add_argument('--nextcloud-index',action='store_true',help='优先列出带 index.php 的回调，两种精确路径均注册')
     args = parser.parse_args()
+    env = ROOT/'trustforge.env'
+    args.zone = args.zone or read_env(env).get("TechnitiumDns__AllowedZones__0")
+    if not args.zone:
+        parser.error('请指定 --zone 内网主域名')
     api = args.api_domain or 'api.'+args.zone
     if os.geteuid() or not all(re.fullmatch(r'[a-z0-9][a-z0-9.-]+',s) for s in (api,args.zone)):
         parser.error('需要 root 和有效的内网域名')
-    env = ROOT/'trustforge.env'
     issuer = read_env(env)['Authentication__Authority'].rstrip('/')
     if not issuer.startswith('https://') or not issuer.endswith('/realms/'+REALM):
         parser.error('仅适用于内置 Keycloak HTTPS 领域')

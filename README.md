@@ -32,4 +32,6 @@ Certificate issuance, durable worker execution, SSH certificate deployment, heal
 
 ## Upstream DNS engine
 
+The initial snapshot preserves the exact tree of [Technitium DNS Server at c11fec68](https://github.com/TechnitiumSoftware/DnsServer/commit/c11fec68b7d64b728d74028b754c94f2ef9b36b1). Subsequent TrustForge integration commits also include [upstream security policy updates through 9c161760](https://github.com/TechnitiumSoftware/DnsServer/compare/c11fec68b7d64b728d74028b754c94f2ef9b36b1...9c16176002f17d88a255180d2668169411dc39e7). See the upstream repository for the individual contributions and the original [license](LICENSE) and copyright notices in the source files.
+
 TrustForge builds on the [Technitium DNS Server](https://github.com/TechnitiumSoftware/DnsServer) and its [TechnitiumLibrary](https://github.com/TechnitiumSoftware/TechnitiumLibrary). Releases pin the sibling library checkout by commit, recorded in each package's `MANIFEST.json`. The TrustForge console uses platform roles for DNS changes in authorized zones. The advanced Technitium console on port 5380 retains separate authentication.
