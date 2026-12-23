@@ -77,6 +77,8 @@ internal static class ConsoleEndpoints
             CertificateHealth health, CertificateJobCoordinator coordinator, CancellationToken ct) =>
             health.Repair(id, request, user, coordinator, ct)).RequireAuthorization("CertificateOperator");
 
+        api.MapGet("/ca", CaCenter.Status).RequireAuthorization("CertificateReader");
+
         api.MapGet("/console", async (ClaimsPrincipal user, ConsoleStore store, IOptions<TechnitiumDnsOptions> dns,
             IConfiguration config, EnrollmentChecks checks, CancellationToken ct) => Results.Ok(new {
                 subject = user.FindFirstValue("sub"),

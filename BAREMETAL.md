@@ -62,8 +62,10 @@ stage of this repository's own `Dockerfile`, copies `/out/publish` out of it, an
 `deploy/release/make-package.sh`. The package and the container image are therefore one build, not two
 builds that were compared afterwards. Nothing is compiled on your host in this mode.
 
-Use the updated 0.1.1 package built from the Ubuntu 26.04 workflow. If you downloaded 0.1.1 before
-the release was rebuilt, download the archive and checksum again.
+Use the v0.1.2 archive and matching checksum for Ubuntu 26.04. The all-in-one installer also
+sets up a public certificate download site on the configured CA hostname (HTTPS 443).
+Existing v0.1.1 installations with 90-day renewal can run `sudo bash deploy/upgrade-ca.sh`
+from the unpacked package. See OPERATIONS.md for bootstrap trust and recovery.
 
 ```sh
 RELEASE_VERSION=VERSION_FROM_RELEASE

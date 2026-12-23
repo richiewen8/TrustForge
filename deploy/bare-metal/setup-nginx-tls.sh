@@ -12,6 +12,8 @@ ENV_FILE=/etc/trustforge/trustforge.env
 SECRETS_DIR=/etc/trustforge/secrets
 STEP_PATH=/etc/step-ca
 API_URL="http://127.0.0.1:5000"
+PORTAL=0
+PORTAL_ONLY=0
 API_DOMAIN=""
 OIDC_DOMAIN=""
 TARGET_HOST="127.0.0.1"
@@ -31,6 +33,8 @@ with automatic renewal enabled, and issues the first real ACME DNS-01 certificat
 Options:
   --api-domain FQDN            HTTPS domain for TrustForge API (e.g. api.trustforge.internal)
   --oidc-domain FQDN           Optional HTTPS domain for local Keycloak (proxies to 127.0.0.1:8280)
+  --portal                     Add the local CA download site
+  --portal-only                Install/update only the local CA site without apt
   --ssh-secret PATH            SSH credential JSON path (default: /etc/trustforge/secrets/ssh-local.json)
   --renewal-lead-time SPAN     .NET TimeSpan strictly less than CA cert lifetime (default: 30.00:00:00)
   --skip-issue                 Configure Nginx + bootstrap cert only; do not register/issue via API yet
@@ -40,6 +44,8 @@ EOF
 
 while [[ $# -gt 0 ]]; do
     case $1 in
+        --portal) PORTAL=1; shift ;;
+        --portal-only) PORTAL=1; PORTAL_ONLY=1; PACKAGES_INSTALLED=1; shift ;;
         --api-domain) API_DOMAIN=${2:?--api-domain needs a domain}; shift 2 ;;
         --oidc-domain) OIDC_DOMAIN=${2:?--oidc-domain needs a domain}; shift 2 ;;
         --ssh-secret) SSH_SECRET_FILE=${2:?--ssh-secret needs a path}; shift 2 ;;
@@ -125,6 +131,38 @@ EOF
     ln -sfn "/etc/nginx/sites-available/trustforge-${name}.conf" "/etc/nginx/sites-enabled/trustforge-${name}.conf"
 }
 
+write_ca_site() {
+    local domain=$1 site=/etc/nginx/sites-available/trustforge-ca.conf
+    cat >"$site" <<EOF
+server {
+    listen 80;
+    listen [::]:80;
+    server_name $domain;
+    return 308 https://$domain\$request_uri;
+}
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name $domain;
+    ssl_certificate /etc/nginx/trustforge/ca/current/chain.pem;
+    ssl_certificate_key /etc/nginx/trustforge/ca/current/private-key.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    root /var/www/trustforge-ca;
+    add_header Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header Cache-Control no-store always;
+    location = / { try_files /index.html =404; }
+    location ~ ^/(root[.]cer|root[.]crt|intermediate[.]crt)$ {
+        types { }
+        default_type application/octet-stream;
+        try_files \$uri =404;
+    }
+    location / { return 404; }
+}
+EOF
+    ln -sfn "$site" /etc/nginx/sites-enabled/trustforge-ca.conf
+}
+
 register_health_action() {
     local action_id=$1 sni=$2
     python3 -c '
@@ -162,6 +200,27 @@ register_and_issue() {
     local key_path="/etc/nginx/trustforge/${name}/current/private-key.pem"
 
     local service_id
+    service_id=""
+    if [[ $name == ca ]]; then
+        service_id=$(curl -fsS "${API_URL}/api/v1/console" -H "Authorization: Bearer $access_token" |
+            python3 -c '
+import json,sys,uuid
+rows = [s for s in json.load(sys.stdin)["inventory"]["services"] if s["name"] == "nginx-ca"]
+if rows:
+    s, = rows
+    if (s["sans"] != [sys.argv[1]] or s["host"] != "127.0.0.1" or s["chainPath"] != sys.argv[2]
+            or s["healthCheckId"] != "nginx-health-ca" or s["reloadActionId"] != "nginx-reload"):
+        sys.exit("nginx-ca conflicts with an existing service")
+    print(uuid.UUID(s["id"]))
+' "$domain" "$chain_path")
+        if [[ -n $service_id && -s /etc/trustforge/services/${service_id//-/}.json &&
+              -L /etc/nginx/trustforge/ca/current &&
+              $(readlink -f /etc/nginx/trustforge/ca/current) != /etc/nginx/trustforge/ca/bootstrap ]]; then
+            tf_ok "existing managed nginx-ca preserved"
+            return
+        fi
+    fi
+    if [[ -z $service_id ]]; then
     service_id=$(curl -fsS -X POST "${API_URL}/api/v1/services" \
         -H "Authorization: Bearer $access_token" \
         -H "Content-Type: application/json" -d @- <<EOF | tf_json_get id
@@ -190,6 +249,7 @@ register_and_issue() {
 EOF
 )
 
+    fi
     local guid_nodash
     guid_nodash=$(printf '%s' "$service_id" | tr -d '-')
     install -d -m 0700 -o root -g root /etc/trustforge/services
@@ -237,7 +297,7 @@ EOF
 main() {
     tf_require_root
     tf_require_ubuntu_2604
-    [[ -n $API_DOMAIN ]] || tf_die "--api-domain is required"
+    [[ -n $API_DOMAIN || $PORTAL_ONLY == 1 ]] || tf_die "--api-domain is required"
 
     export DEBIAN_FRONTEND=noninteractive
     if [[ $PACKAGES_INSTALLED == 0 ]]; then
@@ -249,6 +309,17 @@ main() {
         "$SCRIPT_DIR/install-target-helper.sh" --local --control-plane-secret "$(basename "$SSH_SECRET_FILE")"
     fi
 
+    local ca_domain=""
+    if [[ $PORTAL == 1 ]]; then
+        [[ ! -L /var/www/trustforge-ca && ! -L /etc/nginx/sites-available/trustforge-ca.conf ]] ||
+            tf_die "unexpected CA site symlink"
+        install -d -m 0755 -o root -g root /var/www/trustforge-ca
+        ca_domain=$(python3 "$SCRIPT_DIR/ca-portal.py" "$(tf_env_get "$ENV_FILE" SmallstepAcme__DirectoryUrl)")
+        mint_bootstrap_cert ca "$ca_domain"
+        register_health_action nginx-health-ca "$ca_domain"
+        write_ca_site "$ca_domain"
+    fi
+    if [[ $PORTAL_ONLY == 0 ]]; then
     mint_bootstrap_cert "api" "$API_DOMAIN"
     write_nginx_site "api" "$API_DOMAIN" "http://127.0.0.1:5000"
     register_health_action "nginx-health-api" "$API_DOMAIN"
@@ -259,6 +330,7 @@ main() {
         register_health_action "nginx-health-oidc" "$OIDC_DOMAIN"
     fi
 
+    fi
     nginx -t >/dev/null
     systemctl enable --now nginx
     systemctl reload nginx
@@ -270,13 +342,23 @@ main() {
     fi
 
     local access_token fingerprint
-    access_token=$(get_oidc_token)
+    access_token=""
+    if [[ $PORTAL_ONLY == 0 ]]; then access_token=$(get_oidc_token); fi
     fingerprint=$(ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub | awk '{print $2}')
 
-    if [[ -n $OIDC_DOMAIN ]]; then
+    if [[ -n $OIDC_DOMAIN && $PORTAL_ONLY == 0 ]]; then
         register_and_issue "oidc" "$OIDC_DOMAIN" "nginx-health-oidc" "$access_token" "$fingerprint"
     fi
-    register_and_issue "api" "$API_DOMAIN" "nginx-health-api" "$access_token" "$fingerprint"
+    if [[ $PORTAL_ONLY == 0 ]]; then
+        register_and_issue "api" "$API_DOMAIN" "nginx-health-api" "$access_token" "$fingerprint"
+    fi
+    if [[ $PORTAL == 1 ]]; then
+        access_token=$(get_oidc_token)
+        register_and_issue ca "$ca_domain" nginx-health-ca "$access_token" "$fingerprint"
+        curl --noproxy '*' --max-time 10 -fsS --cacert "$SECRETS_DIR/root_ca.crt" \
+            "https://$ca_domain/root.cer" | cmp - /var/www/trustforge-ca/root.cer
+        tf_ok "CA portal https://$ca_domain/"
+    fi
 }
 
 main

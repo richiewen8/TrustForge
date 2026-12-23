@@ -5,6 +5,7 @@ const roles={PlatformAdmin:'平台管理员',CertificateOperator:'证书操作�
 const pages={
  home:['工作台','查看证书有效期与最近的签发任务','M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z'],
  cert:['证书管理','申请和部署证书，下载公开证书或完整证书链','M5 20H3V3h18v17h-2M7 7h10M8 11h8M9 16a3 3 0 1 0 6 0 3 3 0 1 0-6 0M10 19v4l2-1 2 1v-4'],
+ ca:['CA 管理中心','检查内网签发服务、证书链和下载门户','M12 2L3 6v6q0 6 9 10 9-4 9-10V6zM8 12l3 3 5-6'],
  health:['证书健康检查','核对在线证书、自动续期、失败重试与告警投递','M2 12h5l3-8 4 16 3-8h5'],
  renew:['自动续期','按服务设置到期前的提前量，关闭后仍可手动申请','M3 11a9 9 0 0 1 16-5l2 3M21 4v5h-5M21 13a9 9 0 0 1-16 5l-2-3M3 20v-5h5'],
  jobs:['签发任务','最近 80 条手动申请与自动续期任务','M7 5H4v16h16V5h-3M8 3h8v4H8zM8 11h8M8 16h6'],
@@ -15,6 +16,7 @@ const pages={
 const states={Queued:'排队中',Connecting:'连接中',GeneratingCsr:'生成请求',CreatingOrder:'创建订单',AwaitingChallenge:'验证域名',Signing:'签发中',Staging:'准备部署',Activating:'启用中',Verifying:'验证中',Succeeded:'已完成',Failed:'失败',FailedRolledBack:'已回滚',RollbackFailed:'回滚失败',Cancelled:'已取消'};
 let session,refreshing,model,services=[],certs=[],jobs=[],admin,operator,page='home',zone='',records=[],users=[],offset=0,query='',epoch=0,poll,timer;
 const secureSession=location.protocol==='https:';
+let ca;
 let health=new Map(),scan=0,scanning=false;
 const icon=k=>'<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="'+pages[k][2]+'"/></svg>';
 const btn=(a,label,id='',style='link')=>'<button type="button" class="'+style+'" data-action="'+a+'" data-id="'+esc(id)+'">'+esc(label)+'</button>';
@@ -153,6 +155,9 @@ async function load(){
  $('#app').hidden=false;$('#login').hidden=true;nav();
  $('#actions').innerHTML='';$('#content').innerHTML='<div class="empty">正在加载…</div>';
  try{
+  if(page==='ca'){
+   const status=await api('ca');if(id!==epoch)return;ca=status;
+  }
   if(page==='dns'){
    if(!m.zones.includes(zone))zone=m.zones[0];
    const list=zone?await api('admin/dns?zone='+encodeURIComponent(zone)):[];if(id!==epoch)return;records=list;
@@ -238,10 +243,38 @@ function reportHtml(r){
   '<p>失败告警　'+alert(r.failureAlert)+'</p><p>最新告警　'+alert(r.lastAlert)+'</p>'+
   '<p>端口不通请检查开机状态、防火墙和监听配置。投递失败请检查内网告警接收端。无失败记录时无法从历史确认重试是否执行。</p>';
 }
+function caPanel(actions){
+ if(!ca?.configured)return '<div class="notice">本机尚未配置 CA 门户，请按操作文档完成一体化升级。</div>';
+ const link=(url,label)=>'<a target="_blank" rel="noopener noreferrer" href="'+esc(url)+'">'+esc(label)+'</a>';
+ const status=ok=>ok?tag('正常','good'):tag('检查失败','bad');
+ const site=services.find(s=>s.name==='nginx-ca');
+ actions.innerHTML=btn('go','证书健康检查','health')+link(ca.origin,'打开证书门户 ↗');
+ const item=(name,c,file)=>{
+  const left=Math.ceil((Date.parse(c.until)-Date.now())/86400000);
+  return row('<strong>'+name+'</strong><small>'+esc(c.subject)+'</small>'+link(ca.origin+file,'下载 PEM')+
+   (file==='root.crt'?' · '+link(ca.origin+'root.cer','下载 DER'):''),
+   date(c.from)+'<small>至 '+date(c.until)+'</small>'+
+   (Date.parse(c.from)>Date.now()?tag('尚未生效','bad'):left<=0?tag('已过期','bad'):tag('剩余 '+left+' 天',left<=90?'warn':'good')),
+   '<code>'+esc(c.fingerprint.match(/../g).join(':'))+'</code>');
+ };
+ return table('服务检查','检查项|当前状态|访问地址',[
+  row('证书门户 · 根证书比对',status(ca.portal),link(ca.origin,ca.origin)),
+  row('step-ca',status(ca.healthy),esc(new URL('/health',ca.directory).href)),
+  row('ACME · DNS-01',status(ca.acme),esc(ca.directory)),
+  row('吊销列表 · 下载',ca.crlEnabled?status(ca.crlAvailable):tag('未启用'),link(ca.crl,ca.crl))
+ ])+table('信任链','证书|有效期|SHA-256 指纹',[
+  item('根证书',ca.root,'root.crt'),item('中间证书',ca.intermediate,'intermediate.crt')
+ ])+table('签发与恢复','项目|说明',[
+  row('ACME 默认有效期（部署时）',ca.duration==='2160h'?'90 天':esc(ca.duration||'继承 CA 配置')),
+  row('门户自动续期',site?.enabled&&site.renewalEnabled?'提前 '+minutes(site)/1440+' 天':tag('未托管或未开启','warn')),
+  row('备份与恢复','维护窗口内停止签发，离线加密备份 /etc/step-ca、平台配置和数据库。恢复后核对原根指纹，按操作文档重新生成门户并检查续期。')
+ ]);
+}
 function render(){
  const main=$('#content'), actions=$('#actions');
  let html=!model.worker&&['home','cert','renew'].includes(page)?'<div class="notice">证书任务处理器未启用，新任务将等待处理。</div>':'';
  const search='<input id="filter" type="search" placeholder="搜索名称、域名或地址" aria-label="筛选列表">';
+ if(page==='ca')html+=caPanel(actions);
  if(page==='health')html+=healthPanel(actions,search);
  if(['home','cert'].includes(page)){
   if(operator)actions.innerHTML=btn('issue','＋ 申请证书','','primary');

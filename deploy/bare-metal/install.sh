@@ -1282,7 +1282,7 @@ stage_support_files() {
 
     local f
     for f in install.sh common.sh setup-step-ca.sh setup-oidc.sh setup-acme-dns.sh \
-             install-target-helper.sh setup-nginx-tls.sh enroll-server.py https-check.py setup-identity.py connect-dns-sso.py stalwart-tls.sh recover-login-tls.sh redirect-console.sh; do
+             install-target-helper.sh setup-nginx-tls.sh ca-portal.py enroll-server.py https-check.py setup-identity.py connect-dns-sso.py stalwart-tls.sh recover-login-tls.sh redirect-console.sh; do
         if [[ -f $DEPLOY_DIR/$f ]]; then
             install -m 0755 -o root -g root "$DEPLOY_DIR/$f" "$APP_ROOT/deploy/bare-metal/$f"
         fi
@@ -1381,6 +1381,7 @@ finish_https_setup() {
             --local --control-plane-secret ssh-local.json \
             --helper-path "$APP_ROOT/remote-helper/trustforge-certctl"
         local -a nginx_args=(--api-domain "$API_DOMAIN")
+        [[ $WITH_STEP_CA == 1 ]] && nginx_args+=(--portal)
         [[ $WITH_LOCAL_OIDC -eq 1 ]] && nginx_args+=(--oidc-domain "$OIDC_DOMAIN")
         if [[ $FREE_PORT_53 == 1 ]]; then
             # Complete downloads before using the authoritative-only local DNS for OIDC.
@@ -1407,6 +1408,7 @@ resume_oidc() {
     issuer="https://$OIDC_DOMAIN/realms/trustforge-dev"
     WITH_LOCAL_OIDC=1
     WITH_SELF_TLS=1
+    WITH_STEP_CA=1
     FREE_PORT_53=1
     export DEBIAN_FRONTEND=noninteractive
 
@@ -1419,7 +1421,7 @@ resume_oidc() {
     [[ ! -e /etc/nginx/sites-available/trustforge-api.conf && ! -e /etc/nginx/sites-available/trustforge-oidc.conf ]] ||
         die "HTTPS setup has already started; refusing to register services twice."
     local scripts=$APP_ROOT/deploy/bare-metal helper
-    for helper in common.sh setup-oidc.sh setup-nginx-tls.sh; do
+    for helper in common.sh setup-oidc.sh setup-nginx-tls.sh ca-portal.py; do
         [[ -s $SCRIPT_DIR/$helper ]] || die "missing $helper beside install.sh"
     done
     systemctl is-active --quiet step-ca.service || die "step-ca is not running."
@@ -1437,7 +1439,7 @@ resume_oidc() {
     wait_for "Keycloak realm" 90 curl -fsS --max-time 5 "http://127.0.0.1:8280$discovery" ||
         die "Keycloak did not start; inspect journalctl -u keycloak -n 60 --no-pager"
     ok "Keycloak realm ready"
-    for helper in common.sh setup-oidc.sh setup-nginx-tls.sh; do
+    for helper in common.sh setup-oidc.sh setup-nginx-tls.sh ca-portal.py; do
         if [[ ! $SCRIPT_DIR/$helper -ef $scripts/$helper ]]; then
             install -m 0755 -o root -g root "$SCRIPT_DIR/$helper" "$scripts/$helper"
         fi

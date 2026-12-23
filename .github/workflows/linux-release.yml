@@ -212,6 +212,12 @@ jobs:
           tar -xz --no-same-owner -f "$TF_ASSETS/$TF_PKG" -C "$unpacked"
           echo "TF_UNPACKED=$unpacked/trustforge-$TF_VERSION-linux" >>"$GITHUB_ENV"
 
+      - name: Check CA portal generation and packaged helpers
+        run: |
+          (cd TrustForge && bash dev/test-ca-portal.sh)
+          cmp TrustForge/deploy/bare-metal/ca-portal.py "$TF_UNPACKED/deploy/bare-metal/ca-portal.py"
+          cmp TrustForge/deploy/upgrade-ca.sh "$TF_UNPACKED/deploy/upgrade-ca.sh"
+
       - name: Validate the published archive
         run: bash TrustForge/deploy/bare-metal/install.sh --validate-package "$TF_ASSETS/$TF_PKG"
 
@@ -219,6 +225,7 @@ jobs:
         run: |
           sudo apt-get -qq update && sudo apt-get -qq -y install shellcheck
           scripts=(
+            "$TF_UNPACKED/deploy/upgrade-ca.sh"
             TrustForge/deploy/upgrade-console.sh
             "$TF_UNPACKED/deploy/upgrade-console.sh"
             TrustForge/deploy/bare-metal/install.sh

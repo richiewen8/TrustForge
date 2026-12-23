@@ -1,5 +1,40 @@
 # TrustForge operations manual
 
+## v0.1.2 内网 CA 管理中心与证书门户
+
+全新 Ubuntu 26.04 一体机在解压目录执行 `sudo bash deploy/bare-metal/install.sh --all-in-one --yes`。输入主域名后自动建立 ca 子域名，支持 `--ca-domain`。下例使用 trustforge.internal。门户与管理平台使用不同站点，门户不需要账号和外网资源。防火墙只允许可信内网访问，签发仍使用原有 9000 端口。外部 CA 和仅 API 安装不自动启用本机门户。
+
+### 现有服务器离线升级
+
+适用已安装 90 天续期修复的 v0.1.1 一体机。先备份系统，确认本机 Keycloak、平台操作员凭据、SSH 部署助手、step-ca、DNS 及 API 可用，没有运行中的证书任务。将 Linux 包与同版校验文件复制到主机家目录，在维护窗口执行。API 和 DNS 会短暂重启，需重新登录。
+
+```bash
+cd ~
+sha256sum -c trustforge-0.1.2-linux.tar.gz.sha256 &&
+tar -xzf trustforge-0.1.2-linux.tar.gz &&
+cd trustforge-0.1.2-linux &&
+sudo bash deploy/upgrade-ca.sh
+```
+
+升级包含健康检查和 HTTP 跳转更新，保留原 CA、账户和业务证书。新建 nginx-ca 托管服务，使用 DNS-01 申请，默认提前 30 天续期。该提前量仅适用于签发寿命超过 30 天的策略。若后台已更新但门户步骤失败，修复报错后执行 `sudo bash /opt/trustforge/deploy/bare-metal/setup-nginx-tls.sh --portal-only`，无需重装。此命令也用于更新签发策略快照和公开证书，已托管的站点证书会保留。若证书已过期，到证书健康检查中修复 nginx-ca。
+
+### 分发与验收
+
+1. 管理员在主机控制台独立获取根指纹，再通过已验证的渠道告知用户。
+2. 已信任设备打开 `https://ca.trustforge.internal/`，选择 Windows、Linux、macOS、iOS 或 Android 中文步骤。首次接入若证书不受信任，由管理员通过已核验的 SSH 或离线介质提供 `/var/www/trustforge-ca/root.cer`（DER）或 `root.crt`（PEM）。不要关闭 TLS 验证。Windows 对 DER 使用 Get-FileHash，PEM 应使用 openssl x509 计算证书指纹。只安装根证书。
+3. 登录管理后台，打开「CA 管理中心」并刷新。检查有效期和在线状态，CRL 下载检查只验证可获取性，不验证签名或时效。ACME 目录检查不能代替实际签发。签发策略读取部署时快照。进入「证书健康检查」检查 nginx-ca 在线证书和重试告警。
+
+```bash
+sudo openssl x509 -in /etc/step-ca/certs/root_ca.crt -noout -fingerprint -sha256
+curl -fsS https://ca.trustforge.internal/root.cer | openssl x509 -inform DER -noout -fingerprint -sha256
+curl -fsS https://ca.trustforge.internal:9000/health
+curl -fsS https://ca.trustforge.internal:9000/acme/acme/directory
+```
+
+### CA 备份与恢复
+
+在维护窗口停止签发，确认没有执行中的任务，停止 trustforge 和 step-ca。使用受控加密备份保存整个 /etc/step-ca、ca.json 中 db.dataSource 指向的数据库、/etc/trustforge、/var/lib/trustforge、/etc/nginx 和 PostgreSQL 一致性备份。保留属主、权限和符号链接，密钥与口令分权保管。恢复时先在隔离环境还原同版本服务和同一时间点的数据，核对原始根证书指纹及中间证书链，再启动 TrustForge、step-ca、Nginx 并验证登录，执行上面的 --portal-only 和验收步骤。根不匹配时停止分发并检查备份，切勿重新初始化 CA。门户只存放公开副本，不能作为 CA 备份。
+
 ## 证书续期与离线升级
 
 内置 step-ca 对 acme 签发器使用 2160 小时（90 天）。根证书、中间证书和其他签发器保持原策略。全新接入默认提前 30 天（43200 分钟）申请。独立外部 CA 应先核对签发寿命，再设置提前时间。

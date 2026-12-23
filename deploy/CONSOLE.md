@@ -1,5 +1,9 @@
 # TrustForge 中文管理后台
 
+## v0.1.2 CA 管理中心
+
+进入「证书服务 → CA 管理中心」，刷新检查 step-ca、ACME 目录、CRL 下载和门户根证书比对。证书读取权限即可查看。选择「打开证书门户」查看各系统安装步骤。通过「自动续期」调整 nginx-ca 提前量，通过「证书健康检查」检查和修复站点证书。管理中心不提供私钥导出。已有 90 天续期的 v0.1.1 一体机使用新包中的 `sudo bash deploy/upgrade-ca.sh`，无需重复执行旧版补丁。
+
 ## 新服务器
 
 在 Ubuntu 26.04 LTS 解压包含域名选择功能的新版安装包，运行 `sudo bash deploy/bare-metal/install.sh --all-in-one --yes`，按提示输入自己管理的内网主域名，如 `corp.internal`。无人值守时追加 `--zone corp.internal`。后台、登录和证书服务分别使用 `api.corp.internal`、`id.corp.internal` 和 `ca.corp.internal`。首次安装需要联网下载依赖。
