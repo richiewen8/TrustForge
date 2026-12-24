@@ -1657,9 +1657,11 @@ main() {
 
     log "TrustForge is running. DNS console 127.0.0.1:$DNS_UI_PORT, API 127.0.0.1:$API_PORT."
     if [[ $WITH_SELF_TLS -eq 1 ]]; then
-        log "管理后台 https://${API_DOMAIN}/ （使用本地平台账号登录）"
         if [[ $WITH_LOCAL_OIDC == 1 && $WITH_STEP_CA == 1 && $WITH_ACME_DNS == 1 ]]; then
-            log "应用门户 https://portal.$SETUP_ZONE/  首次安装根证书 http://$CA_DOMAIN/  高级 DNS https://dns.$SETUP_ZONE/"
+            log "统一工作台 https://portal.$SETUP_ZONE/  首次安装根证书 http://$CA_DOMAIN/"
+            log "应急管理 https://${API_DOMAIN}/emergency  仅供授权管理员使用"
+        else
+            log "管理后台 https://${API_DOMAIN}/ （使用本地平台账号登录）"
         fi
     fi
     log "See $APP_ROOT/docs/BAREMETAL.md and $APP_ROOT/docs/OPERATIONS.md for operations and verification."

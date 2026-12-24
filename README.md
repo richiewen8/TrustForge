@@ -2,7 +2,7 @@
 
 TrustForge combines internal PKI and certificate lifecycle management with the Technitium DNS Server engine in one Linux application. The DNS engine is embedded in the TrustForge process; PostgreSQL is its persistent data service, and an OIDC identity provider supplies API identity. For isolated deployments, the installer can provision the identity and certificate services locally.
 
-## 统一应用门户 · Application portal
+## v0.2.0 统一工作台 · Workspace
 
 一体机用户访问 `https://portal.trustforge.internal/`，选择中文或 English 登录，按用户权限打开应用及个人中心。新电脑首次使用 `http://ca.trustforge.internal/` 下载根证书，必须经独立渠道核对 SHA-256。安装和离线升级见 [操作文档](OPERATIONS.md)。
 
@@ -16,7 +16,7 @@ TrustForge combines internal PKI and certificate lifecycle management with the T
 
 ## 中文管理后台
 
-一体化部署后，在内网打开 `https://api.trustforge.internal/`，使用平台账号登录。在「CA 管理中心」查看签发服务和证书指纹。内网用户可从 `https://ca.trustforge.internal/` 下载公开证书并查看中文安装说明。自定义域名和 v0.1.4 升级见 [操作文档](OPERATIONS.md)。页面包含 DNS 记录、证书申请和下载、吊销、续期策略、SSH 部署目标和用户角色管理。静态资源嵌入应用，无需外部 CDN。详见[使用说明和 v0.1.1 离线升级步骤](deploy/CONSOLE.md)。
+一体化部署后，在内网打开 `https://portal.trustforge.internal/`，使用平台账号登录。在「CA 管理中心」查看签发服务和证书指纹。内网用户可从 `https://ca.trustforge.internal/` 下载公开证书并查看中文安装说明。自定义域名和 v0.2.0 升级见 [操作文档](OPERATIONS.md)。页面包含 DNS 记录、证书申请和下载、吊销、续期策略、SSH 部署目标和用户角色管理。静态资源嵌入应用，无需外部 CDN。详见[使用说明和 v0.1.1 离线升级步骤](deploy/CONSOLE.md)。
 
 ## Open and build
 

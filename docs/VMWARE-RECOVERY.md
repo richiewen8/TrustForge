@@ -19,7 +19,7 @@ foreach ($tcp in @($false,$true)) {
 
 | 现象 | 首先处理 |
 | --- | --- |
-| 解析正常，只有 DNS 控制台登录失败 | 从 [OpenID Connect](https://dns.trustforge.internal/sso/login) 进入，检查 trustforge-dev 中的 tf-technitium 组和授权。首页 Login 使用 Technitium 本地账号。登录成功后还需验证可见区域和读写权限。 |
+| 解析正常，只有 DNS 控制台登录失败 | 从 [OpenID Connect](https://dns.trustforge.internal/sso/login) 进入，检查 trustforge-dev 中的 tf-technitium 组和授权。若身份服务故障，在新无痕窗口通过[本地应急入口](https://dns.trustforge.internal/?local=1) 使用 Technitium 本地账号。登录后核对可见区域和读写权限。 |
 | 多个系统登录失败，解析正常 | 核对两端时间、证书、Nginx 和 Keycloak。检查 [身份服务发现文档](https://id.trustforge.internal/realms/trustforge-dev/.well-known/openid-configuration) 和 [平台就绪状态](https://api.trustforge.internal/health/ready)。 |
 | 直查正常，普通访问解析失败 | 检查客户端 DNS、DHCP、VPN 和网络路由。 |
 | 多台机器直查都失败 | 从 VMware 控制台检查网卡、IP、53 端口和 trustforge 服务。主机或存储确实无法快速恢复时再切换。 |

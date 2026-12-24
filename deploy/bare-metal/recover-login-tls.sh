@@ -56,9 +56,10 @@ CROSS JOIN LATERAL (
  SELECT j.id,j.state FROM certificate_jobs j
  WHERE j.service_id=s.id ORDER BY j.created_at DESC LIMIT 1
 ) last_job
-WHERE (s.name,to_jsonb(s.sans)) IN
- (('nginx-oidc',jsonb_build_array(:'oidc'::text)),
-  ('nginx-api',jsonb_build_array(:'api'::text)))
+WHERE s.host='127.0.0.1' AND s.reload_action_id='nginx-reload'
+ AND (s.health_check_id,s.chain_path,to_jsonb(s.sans)) IN
+ (('nginx-health-oidc','/etc/nginx/trustforge/oidc/current/chain.pem',jsonb_build_array(:'oidc'::text)),
+  ('nginx-health-api','/etc/nginx/trustforge/api/current/chain.pem',jsonb_build_array(:'api'::text)))
  AND s.enabled AND s.renewal_enabled AND v.certificate_not_after <= now()
  AND last_job.state IN ('Failed','FailedRolledBack','RollbackFailed','Succeeded','Cancelled')
  AND NOT EXISTS (SELECT 1 FROM certificate_revocations r WHERE r.job_id=v.job_id)
@@ -67,9 +68,10 @@ NOTIFY trustforge_job_submitted;
 COMMIT;
 SQL
 status() {
-    db -Atc "SELECT DISTINCT ON (s.name) s.name,j.state,left(j.failure_summary,230)
+    db -Atc "SELECT DISTINCT ON (s.id) s.health_check_id,j.state,left(j.failure_summary,230)
       FROM managed_services s JOIN certificate_jobs j ON j.service_id=s.id
-      WHERE s.name IN ('nginx-oidc','nginx-api') ORDER BY s.name,j.created_at DESC"
+      WHERE s.host='127.0.0.1' AND s.health_check_id IN ('nginx-health-oidc','nginx-health-api')
+      ORDER BY s.id,j.created_at DESC"
 }
 for ((i=0;i<60;i++)); do
     rows=$(status)

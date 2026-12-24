@@ -6,6 +6,19 @@ internal sealed class DnsServerHostedService(IConfiguration configuration, ILogg
 {
     private DnsWebService? _dnsServer;
 
+    public IResult Overview()
+    {
+        var engine = _dnsServer?.DnsServer;
+        if (engine is null) return Results.NoContent();
+        var stats = engine.StatsManager.GetLastHourMinuteWiseStats(true).Stats;
+        if (stats is null) return Results.NoContent();
+        return Results.Ok(new {
+            stats.TotalQueries, stats.TotalNoError, stats.TotalCached, stats.TotalClients,
+            stats.TotalBlocked, stats.TotalNxDomain, stats.TotalServerFailure,
+            cachedEntries = engine.CacheZoneManager.TotalEntries
+        });
+    }
+
     public async Task StartAsync(CancellationToken cancellationToken)
     {
         if (!configuration.GetValue<bool>("DnsServer:Enabled"))

@@ -48,36 +48,11 @@ $(function () {
 });
 
 function loadServerList() {
-    $.ajax({
-        type: "GET",
-        url: "json/dnsclient-server-list-custom.json",
-        dataType: "json",
-        cache: false,
-        async: false,
-        success: function (responseJSON, status, jqXHR) {
-            loadServerListFrom(responseJSON);
-        },
-        error: function (jqXHR, textStatus, errorThrown) {
-            $.ajax({
-                type: "GET",
-                url: "json/dnsclient-server-list-builtin.json",
-                dataType: "json",
-                cache: false,
-                async: false,
-                success: function (responseJSON, status, jqXHR) {
-                    loadServerListFrom(responseJSON);
-                },
-                error: function (jqXHR, textStatus, errorThrown) {
-                    showAlert("danger", "Error!", "Failed to load server list: " + jqXHR.status + " " + jqXHR.statusText);
-                }
-            });
-        }
-    });
+    $("#txtDnsClientNameServer").val("This Server {this-server}");
+    loadConsoleList("dnsclient-server-list", loadServerListFrom);
 }
 
 function loadServerListFrom(responseJSON) {
-    $("#txtDnsClientNameServer").val("This Server {this-server}");
-
     var htmlList = "<li><a href=\"#\">This Server {this-server}</a></li>";
 
     for (var i = 0; i < responseJSON.length; i++) {

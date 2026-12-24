@@ -43,6 +43,7 @@ internal static class ConsoleEndpoints
     {
         foreach (var (route, file, mime) in new[] {
             ("/", "index.html", "text/html"), ("/console.css", "console.css", "text/css"),
+            ("/favicon.ico", "favicon.svg", "image/svg+xml"),
             ("/console.js", "console.js", "text/javascript") })
         {
             app.MapGet(route, (HttpContext ctx) =>
@@ -79,6 +80,19 @@ internal static class ConsoleEndpoints
 
         api.MapGet("/ca", CaCenter.Status).RequireAuthorization("CertificateReader");
 
+        api.MapGet("/workspace", (ClaimsPrincipal user, HttpContext ctx) =>
+        {
+            ctx.Response.Headers.CacheControl = "no-store";
+            return Results.Ok(new {
+                subject = user.FindFirstValue("sub"),
+                name = user.FindFirstValue("preferred_username"),
+                email = user.FindFirstValue("email"),
+                roles = user.FindAll("role").Select(c => c.Value).Where(r => r is
+                    "PlatformAdmin" or "CertificateOperator" or "Auditor" or
+                    "tf-access-nextcloud" or "tf-access-stalwart" or "tf-access-technitium").Distinct()
+            });
+        }).RequireAuthorization(policy => policy.RequireAuthenticatedUser().RequireClaim("azp", "tf-portal"));
+
         api.MapGet("/console", async (ClaimsPrincipal user, ConsoleStore store, IOptions<TechnitiumDnsOptions> dns,
             IConfiguration config, EnrollmentChecks checks, CancellationToken ct) => Results.Ok(new {
                 subject = user.FindFirstValue("sub"),
@@ -96,8 +110,17 @@ internal static class ConsoleEndpoints
         {
             if (body.LeadMinutes is < 1 or > 525600)
                 return Results.BadRequest(new { error = "提前时间必须在 1 分钟到 365 天之间" });
-            return await store.ConfigureAsync(id, body.Enabled, body.RenewalEnabled, TimeSpan.FromMinutes(body.LeadMinutes), ct)
-                ? Results.NoContent() : Results.NotFound();
+            static bool Invalid(string? value, int max) => value is not null &&
+                (string.IsNullOrWhiteSpace(value) || value.Trim().Length > max || value.Any(char.IsControl));
+            if (Invalid(body.Name, 128) || Invalid(body.Owner, 256) || Invalid(body.Environment, 64))
+                return Results.BadRequest(new { error = "名称、负责人和所属环境不能为空或包含控制字符，长度上限分别为 128、256 和 64。" });
+            var saved = await store.ConfigureAsync(id, body.Enabled, body.RenewalEnabled,
+                TimeSpan.FromMinutes(body.LeadMinutes), ct, body.Name?.Trim(), body.Owner?.Trim(),
+                body.Environment?.Trim(), body.UpdatedAt);
+            if (saved) return Results.NoContent();
+            return body.UpdatedAt.HasValue
+                ? Results.Conflict(new { error = "服务已被修改或删除，请关闭窗口并刷新后再编辑。" })
+                : Results.NotFound();
         }).RequireAuthorization("CertificateOperator");
 
         api.MapGet("/certificate-jobs/{id:guid}/pem", async (Guid id, bool? chain,
@@ -149,6 +172,7 @@ internal static class ConsoleEndpoints
             }
             catch (InvalidOperationException e) { return Results.BadRequest(new { error = e.Message }); }
         });
+        admin.MapGet("/dns/overview", (DnsServerHostedService dns) => dns.Overview());
         admin.MapPost("/dns/zones", (NewZone body, TechnitiumDnsChallengeProvider dns, IConfiguration config,
             CancellationToken ct) => dns.CreateZoneAsync(body, config, ct));
         admin.MapGet("/dns", (string zone, TechnitiumDnsChallengeProvider dns, CancellationToken ct) =>
@@ -169,5 +193,6 @@ internal static class ConsoleEndpoints
             identity.ChangeAsync(id, body, user.FindFirstValue("sub"), ct));
     }
 
-    internal sealed record ConsoleSettings(bool Enabled, bool RenewalEnabled, int LeadMinutes);
+    internal sealed record ConsoleSettings(bool Enabled, bool RenewalEnabled, int LeadMinutes,
+        string? Name = null, string? Owner = null, string? Environment = null, DateTimeOffset? UpdatedAt = null);
 }

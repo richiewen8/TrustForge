@@ -1,17 +1,33 @@
 <!doctype html>
-<html lang="zh-CN"><head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>TrustForge</title><link rel="stylesheet" href="/portal.css">
-<script defer src="/portal.js"></script></head>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TrustForge · 统一工作台</title>
+<link rel="icon" href="/favicon.ico" type="image/svg+xml">
+<link rel="stylesheet" href="/console.css">
+<link rel="stylesheet" href="/portal.css"><script src="/portal.js" defer></script><script src="/console.js" defer></script>
+</head>
 <body>
-<header><strong><svg width="34" height="36" viewBox="0 0 34 36" aria-hidden="true"><path fill="#89e2c5" d="M17 0 33 6v10q0 12-16 20Q1 28 1 16V6z"/><path fill="#123549" d="M8 10h18v4h-7v12h-4V14H8z"/></svg>TrustForge</strong>
-<nav><button id="lang"></button><button id="logout" hidden></button></nav></header>
-<main><p class="label" id="zone"></p><h1 id="title">TrustForge</h1>
-<p id="status" role="status">正在连接 · Connecting…</p>
-<button id="login" hidden></button>
-<section hidden id="workspace">
-<div class="bar"><h2 id="apps"></h2><button id="refresh"></button></div>
-<div id="grid"></div>
-<article><h2 id="profile"></h2><div id="info"></div><div class="tools">
-<a id="account"></a><button id="password"></button><a id="devices"></a></div></article>
-</section></main></body></html>
+<svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+<symbol id="logo" viewBox="0 0 40 44"><path fill="#12b5a5" d="M20 1 38 8v13q0 13-18 22Q2 34 2 21V8z"/><path fill="#fff" d="M10 12h20v5H10zm0 8h12v5h-4v7l-5-4v-3h-3z"/><path fill="#094849" d="M25 20h5l-5 8z"/></symbol>
+</svg>
+<section id="login">
+<div class="intro">
+<div class="brand"><svg><use href="#logo"/></svg>TrustForge</div>
+<div><span class="eyebrow">TRUSTFORGE &nbsp; / &nbsp; 统一工作台</span>
+<h1>统一工作台</h1><p>使用一个账号访问内网应用、个人中心与运维工具。</p></div>
+<svg viewBox="0 0 550 230" aria-hidden="true" class="graph">
+<g fill="none" stroke="#398584"><path d="M30 130H125L180 75H260M112 205l64-64h60M275 110h90l75-75h90M300 116h86l53 53h76M272 130v75"/><circle cx="270" cy="106" r="90" stroke-dasharray="4 8"/><circle cx="270" cy="106" r="68"/></g>
+<g fill="#58e3ce"><circle cx="30" cy="130" r="5"/><circle cx="112" cy="205" r="5"/><circle cx="530" cy="35" r="5"/><circle cx="515" cy="169" r="5"/><circle cx="272" cy="205" r="5"/></g>
+<use href="#logo" x="234" y="66" width="72" height="80"/></svg>
+</div>
+<section id="signin"><h2 id="welcome">TrustForge</h2><p id="status" role="status">正在连接 · Connecting…</p><button id="sso" class="primary" hidden>单点登录</button><button id="language">English</button><output role="alert"></output></section></section><div id="app" hidden>
+<aside><div class="brand"><svg><use href="#logo"/></svg>TrustForge</div>
+<nav></nav><footer><strong id="account"></strong><small id="role"></small><button id="logout">退出登录</button></footer></aside>
+<div class="workspace"><header><button id="menu" aria-label="展开菜单">☰</button><b id="crumb"></b><div class="tools"><button id="reload">刷新</button><button id="lang">English</button><button id="profile" data-action="go" data-id="profile">个人中心</button></div></header>
+<main><div class="heading"><div><h1 id="title"></h1><p id="subtitle"></p></div><div id="actions"></div></div>
+<div id="content"></div></main></div></div>
+<dialog><form id="edit"><div class="heading"><h2></h2><button type="button" id="close" aria-label="关闭">×</button></div><div id="fields"></div><output role="alert"></output><div class="end"><button id="cancel" type="button">取消</button><button class="primary" id="save">确认</button></div></form></dialog>
+<div id="toast" role="status" hidden></div>
+</body></html>

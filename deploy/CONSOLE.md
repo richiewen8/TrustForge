@@ -1,12 +1,22 @@
 # TrustForge 中文管理后台
 
+v0.2.0 一体机统一使用 `https://portal.trustforge.internal/`。日常管理直接在工作台侧栏完成。API 首页跳转到工作台，`https://api.trustforge.internal/emergency` 保留独立管理界面。升级请按 OPERATIONS.md 使用完整 Linux 包及 deploy/upgrade-ca.sh，下文旧版独立补丁不适用于本次完整升级。
+
+## 编辑现有服务
+
+平台管理员和证书操作员在「服务器管理」搜索服务名称、域名、地址、负责人或环境，点「编辑」。可同时更新服务名称、负责人、所属环境、启停状态和自动续期策略。三项文本必填，长度上限分别为 128、256、64。审计员只读。发生并发编辑冲突时先刷新，再核对其他人的修改。
+
+例如将 `10.0.0.15:22` 上的 Stalwart 改为 Mailnora，保留原有负责人、环境和续期策略，保存后再搜索 `mail.trustforge.internal` 确认。服务 ID、证书、历史任务和 SSH 部署目标保持不变。这个名称不控制目标机进程或应用权限。纯策略调整仍可通过「自动续期 → 调整策略」完成。
+
+首次打开后台没有会话时，恢复请求返回 204，图标允许匿名读取。DNS 首页优先使用统一认证，本地应急入口为 `https://dns.trustforge.internal/?local=1`。自定义 DNS 列表缺失时自动使用内置列表。登录与升级排查详见 [操作手册](../OPERATIONS.md)。
+
 ## v0.1.3 高级 DNS 与 Mailnora
 
 常用区域与记录由「DNS 管理」维护。需要原生界面时，在「统一身份管理」将用户加入 technitium 组，刷新门户权限，选择「高级 DNS 控制台」。原生组 TF-DNS-Readers 默认仅获主区域查看权限，未授权用户无需该入口。Mailnora 邮诺保留内部组名 stalwart 与客户端 tf-stalwart。详见 OPERATIONS.md。
 
 ## v0.1.2 统一应用门户
 
-用户打开 `https://portal.trustforge.internal/`，在右上角切换中文或 English。进入「统一身份管理」修改用户组和应用权限后，在门户点击「刷新权限」。个人中心提供资料、修改密码和登录设备入口。证书中心对所有用户开放。管理后台仍使用原平台角色。首次安装入口 `http://ca.trustforge.internal/` 仅分发 root.cer，完整文件哈希需向管理员独立核实。原版 v0.1.2 也可运行此次重建包的 `sudo bash deploy/upgrade-ca.sh`。
+用户打开 `https://portal.trustforge.internal/`，在右上角切换中文或 English。进入「统一身份管理」修改用户组和应用权限后，在门户的个人中心点击「刷新权限」。个人中心提供资料、修改密码和登录设备入口。证书中心对所有用户开放。管理后台仍使用原平台角色。首次安装入口 `http://ca.trustforge.internal/` 仅分发 root.cer，完整文件哈希需向管理员独立核实。原版 v0.1.2 也可运行此次重建包的 `sudo bash deploy/upgrade-ca.sh`。
 
 ## v0.1.2 CA 管理中心
 
@@ -81,7 +91,7 @@ curl -fsS https://office.trustforge.internal/healthcheck
 
 **Nextcloud 实例**　参见[内网 HTTPS 操作手册](../docs/nextcloud-10.0.0.13.md)。本例 Apache 站点的重载动作填 `apache2-reload`，健康检查填 `nextcloud-443`。同步部署配置后仍需在“证书管理”提交申请，等“签发任务”成功并验证正式证书后再切换域名。
 
-工作站需能通过内网 DNS 解析 api.trustforge.internal，并信任该服务器的 CA 根证书。访问 https://api.trustforge.internal/，默认平台账号为 trustforge-operator。仅在服务器终端读取平台凭据
+工作站需能通过内网 DNS 解析 portal.trustforge.internal 和 id.trustforge.internal，并信任该服务器的 CA 根证书。访问 https://portal.trustforge.internal/，默认平台账号为 trustforge-operator。仅在服务器终端读取平台凭据
 
 ```bash
 sudo grep -E '^TF_OIDC_DEV_(USERNAME|PASSWORD)=' /etc/trustforge/secrets/oidc-credentials.env

@@ -1,5 +1,59 @@
 # TrustForge operations manual
 
+## v0.2.0 一体机使用与升级
+
+普通用户收藏 [统一工作台](https://portal.trustforge.internal/)。示例使用 trustforge.internal，请替换为安装时填写的主域名。新电脑先按本文的 CA 首次信任步骤核对指纹并安装根证书。日常操作无需输入 API、DNS 或身份服务地址。
+
+1. 点击「统一登录」，在本机 Keycloak 的 trustforge-dev 领域使用个人账号。登录后默认进入工作台，刷新可恢复当前标签页上次访问的授权页面。用户未分配应用时仍能查看个人中心和根证书。
+2. 管理员从侧栏「统一身份管理」新建用户，普通员工选择「不授予平台权限」。在用户组中授予应用并添加成员，例如把 venti 加入已授权 Nextcloud 的组。用户在「个人中心 → 刷新权限」重新获取授权。交接或撤权时管理员还应结束旧会话。
+3. 工作台按授权提供 Nextcloud、Mailnora 和高级 DNS。业务应用在新标签页使用原生界面，保留当前工作台。Office 通过已配置集成的 Nextcloud 打开文档。首次使用前按 IDENTITY.md 配置应用端 OIDC。应用自身要求的二次认证或授权确认仍会出现。
+4. 有运维权限时使用侧栏或「运维概览」。DNS 管理可查看本机近一小时统计并编辑已授权区域。告警中心列出最近 100 条证书告警，操作审计可查看和导出证书任务、部署、吊销及相关告警数据。导出文件可能包含内部地址和操作信息，请按权限保存。身份登录事件在 Keycloak 查阅。
+
+| 角色 | 可用范围 |
+| --- | --- |
+| 普通用户 | 工作台、已授予应用、个人中心、公开根证书 |
+| Auditor | 增加只读运维视图、证书下载、告警与审计 |
+| CertificateOperator | 增加证书签发、部署、续期、服务器管理与健康修复 |
+| PlatformAdmin | 增加 DNS 管理、统一身份管理、吊销和灾备管理 |
+
+平台角色不自动授予独立应用访问权。高级 DNS 仍执行管理网限制和 Technitium 本地权限。工作台与个人中心支持中英文，部分运维表单为中文。登录状态由服务端维护，刷新令牌不写入浏览器存储。用户退出工作台后按身份服务提示确认退出，公用电脑还应退出已打开的第三方应用。
+
+### 升级与验收
+
+已有一体机按下文「现有服务器离线升级」操作，使用完整的 `deploy/upgrade-ca.sh`。仅运行 upgrade-console.sh 无法更新入口、Keycloak 映射与反向代理。升级前保留 SSH 会话，备份数据库、配置和密钥并确认独立恢复介质可用。已有 v0.1.x 门户的用户请重新登录。
+
+* 从原 API 和身份服务首页访问，均应跳到工作台。原 API 路径和 OIDC 发现路径仍应可用。
+* 分别以普通用户、审计员、管理员登录。普通用户不应看到运维数据，审计员不应看到身份与灾备管理。管理员在同一标签页完成 DNS、证书、服务器及用户管理，刷新后不应重复输入密码。
+* 若工作台可见但登录失败，检查本机时间、TLS、tf-portal 精确回调、workspace-audience 和 workspace-roles 映射。检查浏览器请求 `/api/v1/workspace` 是否返回 200。不要截取或转发授权码、令牌、Cookie。
+
+### 工作台故障时
+
+| 故障 | 独立入口与依赖 |
+| --- | --- |
+| 门户静态页面或反向代理故障 | 访问 `https://api.trustforge.internal/emergency`，使用平台账号。仍需要 API 与 Keycloak 正常，不能绕过认证 |
+| 单点登录异常 | 在授权管理网访问 `https://dns.trustforge.internal/?local=1`，使用 Technitium 本地应急账号。通过 `https://id.trustforge.internal/admin/` 修复身份配置 |
+| 登录证书失效 | 通过 SSH 按下文的 recover-login-tls.sh 步骤检查和恢复证书 |
+| 主机或数据库不可用 | 使用独立恢复介质、离线密钥和 NAS 快照，按 docs/VMWARE-RECOVERY.md 执行恢复。内置 DNS 与 API 共用进程，应提前部署辅助 DNS |
+
+入口回退时核对 `/root/trustforge-portal.*` 对应变更批次，可从其中的 api、oidc、portal 备份还原相应 Nginx 配置。先执行 `sudo nginx -t`，通过后执行 `sudo systemctl reload nginx`。配置回退不会回退应用、数据库或 Keycloak 映射。整机回退使用升级前同一时间点的完整备份。
+
+## 服务器管理 → 编辑
+
+以下功能需要包含本次修复的后台和升级脚本。若页面仍显示「设置」，当前运行的版本尚未包含「编辑」功能。请勿删除原服务后重复登记。
+
+1. 用平台管理员或证书操作员账号登录中文后台，打开「服务器管理」。审计员只能查看。
+2. 搜索 `mail.trustforge.internal`，核对地址为 `10.0.0.15:22`，点击该行的「编辑」。将服务名称从 Stalwart 改为 Mailnora，按实际情况填写负责人和所属环境。只需改名时保留其他字段原值。
+3. 核对服务启停、自动续期和提前分钟数，点击「保存」。名称、负责人、所属环境必填，最多分别为 128、256、64 个字符。负责人和环境仅用于标识，不改变账号权限。若收到修改冲突提示，关闭窗口，刷新后重新核对。
+4. 通过域名再次搜索，确认新名称、负责人和环境，进入「自动续期」核对原策略。如只需调整续期，可直接点「自动续期 → 调整策略」。90 天证书通常提前 43200 分钟续期。
+
+编辑沿用原服务 ID，保留 SSH 凭据、域名、证书、部署目录和历史任务。无需重新下发配置或重启目标机。吊销确认时输入新名称。此操作不改邮件软件、systemd 服务名、Keycloak 客户端或 DNS 记录。内置站点改名后可按域名定位，例如 `ca.trustforge.internal`。
+
+### 登录与浏览器检查
+
+首次打开 HTTPS 管理后台或服务重启后，浏览器会尝试恢复会话。没有可恢复的会话时，`POST /api/v1/session/browser` 返回 204，显示登录页。恢复成功时返回 200。图标 `/favicon.ico` 可匿名读取。提交凭据或访问受保护接口时的 401 仍需检查账号、会话和身份服务。无需关闭认证或放宽管理网段。
+
+DNS 控制台的拦截列表、快捷转发器和 DNS 客户端服务器列表按需异步加载。缺少对应的 `www/json/*-custom.json` 时由本机返回内置列表，保留已有自定义文件的优先级。无需创建空文件，空数组会覆盖内置选项。登录、改密、代理、SSO 和 LDAP 密码字段已补齐表单归属及自动填充提示。浏览器偶发的耗时提示不能单独作为认证失败的判断依据。
+
 ## v0.1.4 备份与灾难恢复
 
 适用于 Ubuntu systemd 本地一体机，含 PostgreSQL trustforge、Keycloak 本机 H2、step-ca 本机 Badger 和内嵌 DNS。支持一个主区与一个辅助节点。外部数据库、其他机器、本机操作系统和应用二进制要另行备份。保留匹配版本的离线安装介质和虚拟机副本，参见 [VMware 恢复操作卡](docs/VMWARE-RECOVERY.md)。
@@ -61,7 +115,27 @@ DRILL
 
 恢复工具不会自动覆盖生产数据。接管时停用恢复机上的定时器和业务服务，按第 3 节还原正式库，核对原数据库角色口令。比对恢复树中的 etc、var、opt、usr 与目标机，逐项恢复业务目录、属主、权限和符号链接。先审核 systemd、sudoers 和可执行文件，禁止整体覆盖系统根目录。核验 CA 指纹、吊销记录、身份与权限差异，按 VMware 操作卡验收后再切换。完成演练后按组织要求安全清除明文副本。
 
-## v0.1.4 日常 DNS 管理与高级控制台
+## v0.2.0 日常 DNS 管理与高级控制台
+
+### 新版 DNS 工作台
+
+1. 使用获授权的统一账号，从应用门户打开 DNS，或访问 `https://dns.trustforge.internal/`。自定义主域名的环境请替换域名后缀。登录后首先显示有权访问的页面，窄屏点左上角菜单展开导航。没有「权限管理」或「设置」时先核实账号的权限。
+2. 右上角点「EN / 中文」切换界面语言，点月亮或太阳切换深浅色。选择保存在当前浏览器的 DNS 站点下。账号菜单仍可选择跟随系统。区域名称、记录值、服务器返回的原始错误、部分高级帮助及插件内容保留原文。
+3. 「运行概览」默认查看近一小时，也可选择其他时段或自定义起止日期。刷新后核对更新时间、查询总量、查询成功率（NOERROR 占比）、缓存命中率（缓存应答占比）和活跃客户端数。零查询时百分比显示为零，不能据此判断服务故障。
+4. 「查询趋势」点图例隐藏或恢复曲线，展开「更多」查看服务器失败、域名不存在、拒绝等指标。下方可查查询类型、应答来源、传输协议、域名与客户端排行。排行中的操作受原有权限限制。明细为空时先确认时段、节点、实际查询流量和统计开关。
+5. 「解析区域」管理区域和记录，「DNS 查询」可向本机查询已知域名。「日志」用于排查查询异常。主从区域的传送和通知仍在区域选项中配置，备份与主从序列号核对在 TrustForge 管理后台完成。
+
+### 升级验收
+
+按下文「现有服务器离线升级」执行。新装和升级均从本机提供脚本、图标、翻译和样式，保留 Technitium DNS 引擎、原有 API、版权与许可证。升级保留自定义列表。升级后用 Ctrl+F5 刷新旧页面，确认新导航出现，切换语言和主题后重新加载，检查偏好保留。分别用只读账号和管理员核对菜单权限。用 DNS 查询工具核对一个已知 A 记录，刷新统计并检查日志。若显示空白，核查以下本机资源，四项均应返回 200。
+
+```bash
+for asset in css/trustforge.css img/trustforge.svg js/trustforge-i18n.js js/trustforge.js; do
+    curl --noproxy '*' -fsS -o /dev/null -w "$asset %{http_code}\n" "http://127.0.0.1:5380/$asset"
+done
+```
+
+### 入口与权限
 
 日常在「TrustForge → DNS 管理」创建区域、维护 A、AAAA、CNAME 和 TXT 记录。平台用独立服务令牌访问内置 Technitium。无需给普通用户开通原生控制台，也不需要单独部署第二台 DNS 服务器。
 
@@ -69,12 +143,25 @@ DRILL
 
 | 操作 | 入口 |
 | --- | --- |
-| 日常 DNS 管理 | https://api.trustforge.internal/ |
+| 日常 DNS 管理 | https://portal.trustforge.internal/ |
 | 应用门户 → 高级 DNS 控制台 | https://dns.trustforge.internal/sso/login |
-| 运维人员本地登录或 OpenID Connect | https://dns.trustforge.internal/ |
+| DNS 首页，未登录时优先进入统一认证 | https://dns.trustforge.internal/ |
+| 本地管理员应急登录 | https://dns.trustforge.internal/?local=1 |
 | Keycloak 精确回调（不要手动打开） | https://dns.trustforge.internal/sso/callback |
 
 默认允许本机和 API 所在网卡直连的私有 IPv4 网段访问高级控制台。建议独立管理网。可在安装或升级命令前指定管理网段，例如 `sudo env TF_DNS_ADMIN_CIDR=10.0.0.0/24 bash deploy/upgrade-ca.sh`。后续运行沿用已保存的管理网段。不要在外层代理转发该站点，除非已限制真实客户端来源。原有同名 DNS 地址冲突、非托管站点或不同 SSO 映射会停止自动配置；请先核对，不要删除原站点或现有账号。
+
+### 登录异常与应急入口
+
+已配置 tf-technitium 的 HTTPS 站点优先使用 Keycloak。回调报错、退出或短时间重复跳转时保留本地登录页，可手动点 OpenID Connect。身份服务故障时请在新的无痕窗口使用上表的应急入口，输入 Technitium 本地管理员凭据。该入口仍受管理网段和本地认证限制。不要把 Keycloak master 管理员或平台账号填入本地表单。
+
+一体机新装和完整升级会核对 Nextcloud、Mailnora 和 Technitium 的浏览器子流程。若从空会话输入密码后反复回到 Keycloak，备份身份服务后可在主机单独修复 DNS 登录。
+
+```bash
+sudo python3 /opt/trustforge/deploy/bare-metal/setup-identity.py --repair-login technitium
+```
+
+关闭旧登录页，从新无痕窗口重新进入。若显示配置冲突，先核对托管标记和认证流程，勿删除客户端或重置密钥。排查时只记录时间、路径和状态码，勿分享登录链接、请求体或 Cookie。
 
 ### 给 venti 授权和验收
 
@@ -93,25 +180,25 @@ sudo nginx -t
 
 预期主机解析至 10.0.0.11，5380 只监听本机，状态包含 ssoEnabled=true，登录返回 302。还须用浏览器完成回调验收。只需重新核对组映射和登录跳转时，可执行 `sudo python3 /opt/trustforge/deploy/bare-metal/connect-dns-sso.py TF-DNS-Readers`。
 
-## v0.1.4 统一应用门户 · Application portal
+## v0.2.0 统一工作台 · Workspace
 
-新装和升级均使用下节的 Linux 包。请下载 v0.1.4 归档及匹配的校验文件。安装完成后使用内网 DNS、Keycloak、step-ca 和本地静态资源，不访问外网。域名示例按实际主域名替换。
+新装和升级均使用下节的 Linux 包。请使用 v0.2.0 归档及匹配的校验文件。安装完成后使用内网 DNS、Keycloak、step-ca 和本地静态资源，不访问外网。域名示例按实际主域名替换。
 
 | 入口 | 用途 |
 | --- | --- |
 | https://portal.trustforge.internal/ | 登录、切换语言、我的应用和个人中心 |
 | https://id.trustforge.internal/ | 仅根路径跳转至门户，OIDC 协议端点继续使用原地址 |
 | https://id.trustforge.internal/admin/ | 保留原生管理与应急入口，按现场管理网策略限制访问 |
-| https://api.trustforge.internal/ | 管理员授权、证书和 DNS 管理 |
+| https://api.trustforge.internal/ | 根路径跳转至工作台，API 路径保持不变 |
 | http://ca.trustforge.internal/ | 新设备仅下载 DER 根证书，先独立核对指纹 |
 | https://ca.trustforge.internal/ | 公开证书与安装指南 |
 
 ### 登录、个人中心和应用授权
 
-1. 新设备先按下方 HTTP 流程建立信任。打开门户，界面首次跟随浏览器语言，右上角可切换简体中文或 English。点击单点登录，使用 trustforge-dev 用户，例如 venti。不要使用 master 管理员登录应用。
+1. 新设备先按下方 HTTP 流程建立信任。打开门户，界面首次跟随浏览器语言，右上角可切换简体中文或 English。点击「统一登录」，使用 trustforge-dev 用户，例如 venti。不要使用 master 管理员登录应用。
 2. 个人中心展示用户名、邮箱。账户资料和登录设备由本地 Keycloak 账户中心提供，修改密码使用 Keycloak 的 UPDATE_PASSWORD 流程。退出时完成身份服务的确认。共享电脑还需逐个退出有独立会话的应用。
 3. 管理员在「统一身份管理」中为用户组分配应用，再将用户加入组。用户点击「刷新权限」重新获取授权。应用侧仍需按 IDENTITY.md 完成接入，并校验每次访问。撤权后及时结束已有应用会话。
-4. 所有登录用户可见证书中心。有 PlatformAdmin、CertificateOperator 或 Auditor 的用户可见管理后台，入口自动发起 SSO。tf-access-nextcloud、tf-access-stalwart、tf-access-technitium 分别显示 Nextcloud、Mailnora 邮诺（`https://mail.trustforge.internal/account/`）、Technitium DNS。Mailnora 沿用 tf-stalwart 客户端和用户组。高级 DNS 入口由一体化安装器自动配置。门户仅负责导航，不安装这些业务服务。无应用权限时不会展示对应卡片。
+4. 所有登录用户可见证书中心。有 PlatformAdmin、CertificateOperator 或 Auditor 的用户可在原页面进入运维模块。tf-access-nextcloud、tf-access-stalwart、tf-access-technitium 分别显示 Nextcloud、Mailnora 邮诺（`https://mail.trustforge.internal/account/`）、Technitium DNS。Mailnora 沿用 tf-stalwart 客户端和用户组。高级 DNS 入口由一体化安装器自动配置。一体机不安装外部业务服务。无应用权限时不会展示对应卡片。
 
 **English quick start** — Verify the DER root certificate against a SHA-256 fingerprint from your administrator using a separate trusted channel. Open the portal, choose English and sign in with your organization account. My applications shows your assigned services. Select Refresh access after a group change. My account links to profile settings, password change and device activity. Sign out of individual applications on shared devices.
 
@@ -136,14 +223,14 @@ sudo sha256sum /var/www/trustforge-ca/root.cer
 
 ### 现有服务器离线升级
 
-适用已安装 90 天续期修复的 v0.1.1 、v0.1.2 及 v0.1.3 本地一体机。先备份系统，确认本机 Keycloak、平台操作员凭据、SSH 部署助手、step-ca、DNS 及 API 可用，没有运行中的证书任务。将 Linux 包与同版校验文件复制到主机家目录，在维护窗口执行。API 和 DNS 会短暂重启，需重新登录。
+适用已安装 90 天续期修复的 v0.1.1 、v0.1.2、v0.1.3、v0.1.4 及 v0.1.5 本地一体机。先备份系统，确认本机 Keycloak、平台操作员凭据、SSH 部署助手、step-ca、DNS 及 API 可用，没有运行中的证书任务。将 Linux 包与同版校验文件复制到主机家目录，在维护窗口执行。API 和 DNS 会短暂重启，需重新登录。
 
 ```bash
 cd ~
-sha256sum -c trustforge-0.1.4-linux.tar.gz.sha256 &&
+sha256sum -c trustforge-0.2.0-linux.tar.gz.sha256 &&
 update=$(mktemp -d "$HOME/trustforge-update.XXXXXXXX") &&
-tar -xzf trustforge-0.1.4-linux.tar.gz -C "$update" &&
-cd "$update/trustforge-0.1.4-linux" &&
+tar -xzf trustforge-0.2.0-linux.tar.gz -C "$update" &&
+cd "$update/trustforge-0.2.0-linux" &&
 sudo bash deploy/upgrade-ca.sh
 ```
 

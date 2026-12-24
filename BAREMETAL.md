@@ -62,7 +62,7 @@ stage of this repository's own `Dockerfile`, copies `/out/publish` out of it, an
 `deploy/release/make-package.sh`. The package and the container image are therefore one build, not two
 builds that were compared afterwards. Nothing is compiled on your host in this mode.
 
-Use the v0.1.4 archive and matching checksum for Ubuntu 26.04. The all-in-one installer also
+Use the v0.2.0 archive and matching checksum for Ubuntu 26.04. The all-in-one installer also
 sets up a public certificate download site on the configured CA hostname (HTTPS 443).
 The native DNS site uses dns.<zone> with HTTPS and Keycloak. Set TF_DNS_ADMIN_CIDR to restrict the management subnet.
 Provide restic, rsync and dnsutils before offline upgrades. Store /etc/trustforge-dr off-host in a protected vault.

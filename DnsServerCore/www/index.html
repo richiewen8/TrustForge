@@ -24,7 +24,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <meta name="robots" content="noindex, nofollow" />
     <meta name="referrer" content="no-referrer" />
 
-    <title>Technitium DNS Server</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>TrustForge · DNS</title>
+    <link rel="icon" type="image/svg+xml" href="img/trustforge.svg" />
 
     <script src="js/jquery.min.js"></script>
 
@@ -40,8 +42,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <link href="css/main.css" rel="stylesheet" />
     <link href="css/dark-mode.css" rel="stylesheet" />
     <link href="css/amber-mode.css" rel="stylesheet" />
+    <link href="css/trustforge.css" rel="stylesheet" />
 
     <script src="js/common.js"></script>
+    <script src="js/trustforge-i18n.js"></script>
+    <script src="js/trustforge.js"></script>
     <script src="js/main.js"></script>
     <script src="js/auth.js"></script>
     <script src="js/cluster.js"></script>
@@ -54,6 +59,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </head>
 <body>
     <div id="header">
+        <button type="button" class="tf-tool" id="tf-menu" aria-controls="tf-nav" aria-expanded="false" aria-label="Menu"></button>
+        <a class="tf-brand" href="./"><img src="img/trustforge.svg" width="30" height="33" alt="">TrustForge</a>
+        <span id="tf-breadcrumb">DNS</span>
+        <button type="button" class="tf-tool" id="tf-lang"></button>
+        <button type="button" class="tf-tool" id="tf-theme"></button>
         <div id="mnuUser" class="menu dropdown" style="display: none;">
             <a href="#" class="dropdown-toggle" data-toggle="dropdown" role="button" aria-haspopup="true" aria-expanded="false" style="text-decoration: none;">
                 <span class="menu-title">
@@ -92,21 +102,21 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                             <div class="form-group">
                                 <label for="txtUser" class="col-sm-3 control-label">Username</label>
                                 <div class="col-sm-8">
-                                    <input type="text" class="form-control" id="txtUser" placeholder="username">
+                                    <input autocomplete="username" type="text" class="form-control" id="txtUser" placeholder="username">
                                 </div>
                             </div>
 
                             <div class="form-group">
                                 <label for="txtPass" class="col-sm-3 control-label">Password</label>
                                 <div class="col-sm-8">
-                                    <input type="password" class="form-control" id="txtPass" placeholder="password">
+                                    <input autocomplete="current-password" type="password" class="form-control" id="txtPass" placeholder="password">
                                 </div>
                             </div>
 
                             <div class="form-group" id="div2FAOTP">
                                 <label for="txt2FATOTP" class="col-sm-3 control-label">Enter OTP</label>
                                 <div class="col-sm-8">
-                                    <input id="txt2FATOTP" type="text" class="form-control" style="width: 100px;" placeholder="OTP" maxlength="6" autocomplete="off">
+                                    <input id="txt2FATOTP" type="text" class="form-control" style="width: 100px;" placeholder="OTP" maxlength="6" autocomplete="one-time-code">
                                     <div style="padding-top: 5px;">Enter the 6-digit code you see in your authenticator app.</div>
                                 </div>
                             </div>
@@ -958,7 +968,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                     <div id="divDnsSettingsLoader" style="margin-top: 10px; height: 400px;"></div>
 
                                     <div id="divDnsSettings" style="display: none;">
-                                        <form style="margin-top: 10px;" onsubmit="return false;">
+                                        <div style="margin-top: 10px;">
 
                                             <ul class="nav nav-tabs" role="tablist">
                                                 <li id="settingsTabListGeneral" role="presentation" class="active"><a href="#settingsTabPaneGeneral" aria-controls="settingsTabPaneGeneral" role="tab" data-toggle="tab">General</a></li>
@@ -1403,7 +1413,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                                 </div>
 
                                                 <div id="settingsTabPaneWebService" role="tabpanel" class="tab-pane">
-                                                    <div class="well well-sm form-horizontal">
+                                                    <form onsubmit="return false;" autocomplete="off" class="well well-sm form-horizontal">
                                                         <div class="form-group">
                                                             <label for="txtWebServiceLocalAddresses" class="col-sm-3 control-label">Web Service Local Addresses</label>
                                                             <div class="col-sm-6">
@@ -1529,7 +1539,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                                         <div class="form-group">
                                                             <label for="txtWebServiceTlsCertificatePassword" class="col-sm-3 control-label">TLS Certificate Password</label>
                                                             <div class="col-sm-6">
-                                                                <input type="password" class="form-control" id="txtWebServiceTlsCertificatePassword" placeholder="Web Service TLS Certificate Password" maxlength="255">
+                                                                <input autocomplete="off" type="password" class="form-control" id="txtWebServiceTlsCertificatePassword" placeholder="Web Service TLS Certificate Password" maxlength="255">
                                                             </div>
                                                             <div class="col-sm-offset-3 col-sm-8" style="padding-top: 5px;">Enter the certificate (.pfx) password, if any.</div>
                                                         </div>
@@ -1546,11 +1556,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                                         </div>
 
                                                         <div style="margin-top: 10px;">Help: Configuring DNS-over-QUIC and HTTPS/3 For Technitium DNS Server</div>
-                                                    </div>
+                                                    </form>
                                                 </div>
 
                                                 <div id="settingsTabPaneOptionalProtocols" role="tabpanel" class="tab-pane">
-                                                    <div class="well well-sm form-horizontal">
+                                                    <form onsubmit="return false;" autocomplete="off" class="well well-sm form-horizontal">
                                                         <div class="form-group">
                                                             <label class="col-sm-3 control-label">Optional DNS Server Protocols</label>
                                                             <div class="col-sm-8">
@@ -1735,7 +1745,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                                         <div class="form-group">
                                                             <label for="txtDnsTlsCertificatePassword" class="col-sm-3 control-label">TLS Certificate Password</label>
                                                             <div class="col-sm-6">
-                                                                <input type="password" class="form-control" id="txtDnsTlsCertificatePassword" placeholder="DNS Service TLS Certificate Password" maxlength="255">
+                                                                <input autocomplete="off" type="password" class="form-control" id="txtDnsTlsCertificatePassword" placeholder="DNS Service TLS Certificate Password" maxlength="255">
                                                             </div>
                                                             <div class="col-sm-offset-3 col-sm-8" style="padding-top: 5px;">Enter the certificate (.pfx) password, if any.</div>
                                                         </div>
@@ -1754,7 +1764,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
                                                         <div style="margin-top: 10px;">Help: How To Host Your Own DNS-over-HTTPS, DNS-over-TLS, And DNS-over-QUIC Services</div>
                                                         <div style="margin-top: 10px;">Help: Configuring DNS-over-QUIC and HTTPS/3 For Technitium DNS Server</div>
-                                                    </div>
+                                                    </form>
                                                 </div>
 
                                                 <div id="settingsTabPaneTsig" role="tabpanel" class="tab-pane">
@@ -2172,7 +2182,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                                 </div>
 
                                                 <div id="settingsTabPaneProxyForwarders" role="tabpanel" class="tab-pane">
-                                                    <div class="well well-sm form-horizontal">
+                                                    <form onsubmit="return false;" autocomplete="off" class="well well-sm form-horizontal">
                                                         <div class="form-group">
                                                             <label class="col-sm-3 control-label">Network Proxy</label>
                                                             <div class="col-sm-6">
@@ -2214,14 +2224,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                                         <div class="form-group">
                                                             <label for="txtProxyUsername" class="col-sm-3 control-label">Username</label>
                                                             <div class="col-sm-6">
-                                                                <input type="text" class="form-control" id="txtProxyUsername" placeholder="username" maxlength="255">
+                                                                <input autocomplete="off" type="text" class="form-control" id="txtProxyUsername" placeholder="username" maxlength="255">
                                                             </div>
                                                         </div>
 
                                                         <div class="form-group">
                                                             <label for="txtProxyPassword" class="col-sm-3 control-label">Password</label>
                                                             <div class="col-sm-6">
-                                                                <input type="password" class="form-control" id="txtProxyPassword" placeholder="password" maxlength="255">
+                                                                <input autocomplete="off" type="password" class="form-control" id="txtProxyPassword" placeholder="password" maxlength="255">
                                                             </div>
                                                         </div>
 
@@ -2234,7 +2244,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                                         </div>
 
                                                         <div style="margin-top: 10px;"><b>Note!</b> When proxy server is configured, DNS Server will use it for all outbound network requests.</div>
-                                                    </div>
+                                                    </form>
 
                                                     <div class="well well-sm form-horizontal">
                                                         <div class="form-group">
@@ -2467,7 +2477,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                                 <div class="clearfix"></div>
                                             </div>
 
-                                        </form>
+                                        </div>
                                     </div>
 
                                 </div>
@@ -3049,7 +3059,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                             <div id="divAdminSsoLoader" style="margin-top: 10px; height: 350px;"></div>
 
                                             <div id="divAdminSsoView" style="margin-top: 10px">
-                                                <div class="well well-sm form-horizontal">
+                                                <form onsubmit="return false;" autocomplete="off" class="well well-sm form-horizontal">
                                                     <div class="form-group">
                                                         <label class="col-sm-3 control-label">Single Sign-On (SSO)</label>
                                                         <div class="col-sm-7">
@@ -3073,7 +3083,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                                     <div class="form-group">
                                                         <label for="txtAdminSsoClientId" class="col-sm-3 control-label">Client ID</label>
                                                         <div class="col-sm-7">
-                                                            <input type="text" class="form-control" id="txtAdminSsoClientId" maxlength="255" placeholder="client id">
+                                                            <input autocomplete="off" type="text" class="form-control" id="txtAdminSsoClientId" maxlength="255" placeholder="client id">
                                                             <div style="padding-top: 5px;">The OpenID Connect (OIDC) Client ID.</div>
                                                         </div>
                                                     </div>
@@ -3081,7 +3091,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                                     <div class="form-group">
                                                         <label for="txtAdminSsoClientSecret" class="col-sm-3 control-label">Client Secret</label>
                                                         <div class="col-sm-7">
-                                                            <input type="password" class="form-control" id="txtAdminSsoClientSecret" maxlength="255" placeholder="client secret">
+                                                            <input autocomplete="off" type="password" class="form-control" id="txtAdminSsoClientSecret" maxlength="255" placeholder="client secret">
                                                             <div style="padding-top: 5px;">The OpenID Connect (OIDC) Client Secret.</div>
                                                         </div>
                                                     </div>
@@ -3162,7 +3172,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                                         <p><b>Warning!</b> All URLs configured above must use <code>https</code> URL scheme for production environments. Using <code>http</code> URL scheme is not secure and should be used only for testing purposes.</p>
                                                         <p><b>Warning!</b> Any DNS related failure may cause Single Sign-On (SSO) to fail to work making it impossible for SSO users to log in to fix the DNS issue due to circular dependency. Thus, it is recommended to maintain a local administrator user account for such scenarios.</p>
                                                     </div>
-                                                </div>
+                                                </form>
 
                                                 <div class="form-group" style="margin-bottom: 0px;">
                                                     <button type="button" class="btn btn-primary" data-loading-text="Saving..." onclick="saveAdminSsoConfig(this);">Save Config</button>
@@ -3174,7 +3184,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                             <div id="divAdminLdapLoader" style="margin-top: 10px; height: 350px;"></div>
 
                                             <div id="divAdminLdapView" style="margin-top: 10px">
-                                                <div class="well well-sm form-horizontal">
+                                                <form onsubmit="return false;" autocomplete="off" class="well well-sm form-horizontal">
                                                     <div class="form-group">
                                                         <label class="col-sm-3 control-label">LDAP Authentication</label>
                                                         <div class="col-sm-7">
@@ -3240,7 +3250,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                                     <div class="form-group">
                                                         <label for="txtAdminLdapBindUsername" class="col-sm-3 control-label">Bind Username</label>
                                                         <div class="col-sm-7">
-                                                            <input type="text" class="form-control" id="txtAdminLdapBindUsername" maxlength="512" placeholder="CN=svcDNS,OU=ServiceAccounts,DC=example,DC=com">
+                                                            <input autocomplete="off" type="text" class="form-control" id="txtAdminLdapBindUsername" maxlength="512" placeholder="CN=svcDNS,OU=ServiceAccounts,DC=example,DC=com">
                                                             <div style="padding-top: 5px;">The Distinguished Name (DN) or User Principal Name (UPN) of a service account used to search the directory. Leave empty for anonymous bind.</div>
                                                         </div>
                                                     </div>
@@ -3248,7 +3258,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                                     <div class="form-group">
                                                         <label for="txtAdminLdapBindPassword" class="col-sm-3 control-label">Bind Password</label>
                                                         <div class="col-sm-7">
-                                                            <input type="password" class="form-control" id="txtAdminLdapBindPassword" maxlength="255" placeholder="service account password">
+                                                            <input autocomplete="off" type="password" class="form-control" id="txtAdminLdapBindPassword" maxlength="255" placeholder="service account password">
                                                             <div style="padding-top: 5px;">The password for the above bind service account.</div>
                                                         </div>
                                                     </div>
@@ -3327,7 +3337,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                                         <p><b>Warning!</b> The Ignore SSL Certificate Errors option is not secure and should be used only for testing purposes.</p>
                                                         <p><b>Warning!</b> Any DNS related failure may cause LDAP authentication to fail to work making it impossible for LDAP users to log in to fix the DNS issue due to circular dependency. Thus, it is recommended to maintain a local administrator user account for such scenarios.</p>
                                                     </div>
-                                                </div>
+                                                </form>
 
                                                 <div class="form-group" style="margin-bottom: 0px;">
                                                     <button type="button" class="btn btn-primary" data-loading-text="Saving..." onclick="saveAdminLdapConfig(this);">Save Config</button>
@@ -3834,35 +3844,35 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         <div class="form-group">
                             <label for="txtChangePasswordUsername" class="col-sm-4 control-label">Username</label>
                             <div class="col-sm-7">
-                                <input id="txtChangePasswordUsername" type="text" class="form-control" placeholder="username" disabled>
+                                <input autocomplete="username" id="txtChangePasswordUsername" type="text" class="form-control" placeholder="username" disabled>
                             </div>
                         </div>
 
                         <div id="divChangePasswordCurrentPassword" class="form-group">
                             <label for="txtChangePasswordCurrentPassword" class="col-sm-4 control-label">Current Password</label>
                             <div class="col-sm-7">
-                                <input id="txtChangePasswordCurrentPassword" type="password" class="form-control" placeholder="current password" maxlength="255">
+                                <input autocomplete="current-password" id="txtChangePasswordCurrentPassword" type="password" class="form-control" placeholder="current password" maxlength="255">
                             </div>
                         </div>
 
                         <div class="form-group">
                             <label for="txtChangePasswordNewPassword" class="col-sm-4 control-label">New Password</label>
                             <div class="col-sm-7">
-                                <input id="txtChangePasswordNewPassword" type="password" class="form-control" placeholder="new password" maxlength="255">
+                                <input autocomplete="new-password" id="txtChangePasswordNewPassword" type="password" class="form-control" placeholder="new password" maxlength="255">
                             </div>
                         </div>
 
                         <div class="form-group">
                             <label for="txtChangePasswordConfirmPassword" class="col-sm-4 control-label">Confirm Password</label>
                             <div class="col-sm-7">
-                                <input id="txtChangePasswordConfirmPassword" type="password" class="form-control" placeholder="confirm password" maxlength="255">
+                                <input autocomplete="new-password" id="txtChangePasswordConfirmPassword" type="password" class="form-control" placeholder="confirm password" maxlength="255">
                             </div>
                         </div>
 
                         <div id="divChangePassword2FATOTP" class="form-group">
                             <label for="txtChangePassword2FATOTP" class="col-sm-4 control-label">Enter OTP</label>
                             <div class="col-sm-7">
-                                <input id="txtChangePassword2FATOTP" type="text" class="form-control" style="width: 100px;" placeholder="OTP" maxlength="6" autocomplete="off">
+                                <input id="txtChangePassword2FATOTP" type="text" class="form-control" style="width: 100px;" placeholder="OTP" maxlength="6" autocomplete="one-time-code">
                                 <div style="padding-top: 5px;">Enter the 6-digit code you see in your authenticator app.</div>
                             </div>
                         </div>
@@ -3921,7 +3931,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                 <div class="form-group">
                                     <label for="txtConfigure2FATOTP" class="col-sm-3 control-label">Enter OTP</label>
                                     <div class="col-sm-8">
-                                        <input id="txtConfigure2FATOTP" type="text" class="form-control" style="width: 100px;" placeholder="OTP" maxlength="6" autocomplete="off">
+                                        <input id="txtConfigure2FATOTP" type="text" class="form-control" style="width: 100px;" placeholder="OTP" maxlength="6" autocomplete="one-time-code">
                                         <div style="padding-top: 5px;">Enter the 6-digit code you see in your authenticator app.</div>
                                     </div>
                                 </div>
@@ -4334,14 +4344,14 @@ ns1.example.com ([2001:db8::])
                                 <div class="form-group">
                                     <label for="txtAddZoneForwarderProxyUsername" class="col-sm-4 control-label">Proxy Server Username</label>
                                     <div class="col-sm-7">
-                                        <input id="txtAddZoneForwarderProxyUsername" type="text" class="form-control" placeholder="username">
+                                        <input autocomplete="off" id="txtAddZoneForwarderProxyUsername" type="text" class="form-control" placeholder="username">
                                     </div>
                                 </div>
 
                                 <div class="form-group">
                                     <label for="txtAddZoneForwarderProxyPassword" class="col-sm-4 control-label">Proxy Server Password</label>
                                     <div class="col-sm-7">
-                                        <input id="txtAddZoneForwarderProxyPassword" type="password" class="form-control" placeholder="password">
+                                        <input autocomplete="off" id="txtAddZoneForwarderProxyPassword" type="password" class="form-control" placeholder="password">
                                     </div>
                                 </div>
                             </div>
@@ -4981,14 +4991,14 @@ MII...
                                     <div class="form-group">
                                         <label for="txtAddEditRecordDataForwarderProxyUsername" class="col-sm-4 control-label">Proxy Server Username</label>
                                         <div class="col-sm-7">
-                                            <input id="txtAddEditRecordDataForwarderProxyUsername" type="text" class="form-control" placeholder="username">
+                                            <input autocomplete="off" id="txtAddEditRecordDataForwarderProxyUsername" type="text" class="form-control" placeholder="username">
                                         </div>
                                     </div>
 
                                     <div class="form-group">
                                         <label for="txtAddEditRecordDataForwarderProxyPassword" class="col-sm-4 control-label">Proxy Server Password</label>
                                         <div class="col-sm-7">
-                                            <input id="txtAddEditRecordDataForwarderProxyPassword" type="password" class="form-control" placeholder="password">
+                                            <input autocomplete="off" id="txtAddEditRecordDataForwarderProxyPassword" type="password" class="form-control" placeholder="password">
                                         </div>
                                     </div>
                                 </div>
@@ -6802,21 +6812,21 @@ MII...
                         <div class="form-group">
                             <label for="txtAddUserUsername" class="col-sm-4 control-label">Username</label>
                             <div class="col-sm-7">
-                                <input id="txtAddUserUsername" type="text" class="form-control" placeholder="username" maxlength="255">
+                                <input autocomplete="username" id="txtAddUserUsername" type="text" class="form-control" placeholder="username" maxlength="255">
                             </div>
                         </div>
 
                         <div class="form-group">
                             <label for="txtAddUserPassword" class="col-sm-4 control-label">Password</label>
                             <div class="col-sm-7">
-                                <input id="txtAddUserPassword" type="password" class="form-control" placeholder="password" maxlength="255">
+                                <input autocomplete="new-password" id="txtAddUserPassword" type="password" class="form-control" placeholder="password" maxlength="255">
                             </div>
                         </div>
 
                         <div class="form-group">
                             <label for="txtAddUserConfirmPassword" class="col-sm-4 control-label">Confirm Password</label>
                             <div class="col-sm-7">
-                                <input id="txtAddUserConfirmPassword" type="password" class="form-control" placeholder="confirm password" maxlength="255">
+                                <input autocomplete="new-password" id="txtAddUserConfirmPassword" type="password" class="form-control" placeholder="confirm password" maxlength="255">
                             </div>
                         </div>
                     </div>
@@ -7222,7 +7232,7 @@ MII...
                             <div class="form-group">
                                 <label for="txtInitializeJoinClusterPrimaryNodeUsername" class="col-sm-4 control-label">Primary Node Username</label>
                                 <div class="col-sm-7">
-                                    <input id="txtInitializeJoinClusterPrimaryNodeUsername" type="text" class="form-control" placeholder="username" maxlength="255">
+                                    <input autocomplete="off" id="txtInitializeJoinClusterPrimaryNodeUsername" type="text" class="form-control" placeholder="username" maxlength="255">
                                     <div style="padding-top: 5px;">The username of an administrator on the Primary node in the Cluster.</div>
                                 </div>
                             </div>
@@ -7230,7 +7240,7 @@ MII...
                             <div class="form-group">
                                 <label for="txtInitializeJoinClusterPrimaryNodePassword" class="col-sm-4 control-label">Primary Node Password</label>
                                 <div class="col-sm-7">
-                                    <input id="txtInitializeJoinClusterPrimaryNodePassword" type="password" class="form-control" maxlength="255">
+                                    <input autocomplete="off" id="txtInitializeJoinClusterPrimaryNodePassword" type="password" class="form-control" maxlength="255">
                                     <div style="padding-top: 5px;">The password of the administrator user specified above.</div>
                                 </div>
                             </div>
@@ -7238,7 +7248,7 @@ MII...
                             <div id="divInitializeJoinClusterPrimaryNode2faTotp" class="form-group">
                                 <label for="txtInitializeJoinClusterPrimaryNode2faTotp" class="col-sm-4 control-label">Primary Node OTP</label>
                                 <div class="col-sm-7">
-                                    <input id="txtInitializeJoinClusterPrimaryNode2faTotp" type="text" class="form-control" placeholder="OTP" maxlength="6" autocomplete="off">
+                                    <input id="txtInitializeJoinClusterPrimaryNode2faTotp" type="text" class="form-control" placeholder="OTP" maxlength="6" autocomplete="one-time-code">
                                     <div style="padding-top: 5px;">Enter the 6-digit code you see in your authenticator app for the administrator user specified above.</div>
                                 </div>
                             </div>

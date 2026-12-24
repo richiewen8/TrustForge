@@ -11,6 +11,11 @@ nginx -t
 if [[ ! -s /etc/trustforge/secrets/identity-clients.json ]]; then
     api=$(awk '$1=="server_name"{sub(/;$/,"",$2); print $2; exit}' /etc/nginx/sites-enabled/trustforge-api.conf)
     python3 -B deploy/bare-metal/setup-identity.py --api-domain "$api"
+else
+    # Existing clients keep their credentials, redirect URIs and application grants.
+    for app in technitium nextcloud stalwart; do
+        python3 -B deploy/bare-metal/setup-identity.py --repair-login "$app"
+    done
 fi
 bash deploy/bare-metal/setup-dr.sh
 install -m 0644 docs/VMWARE-RECOVERY.md /opt/trustforge/docs/

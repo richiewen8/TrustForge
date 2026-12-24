@@ -9,9 +9,10 @@ internal sealed class ConsoleSessions : IDisposable
 {
     private const string Cookie = "__Host-tf-console";
     private readonly MemoryCache _sessions = new(new MemoryCacheOptions { SizeLimit = 2048 });
-    private sealed class Entry(bool sso)
+    private sealed class Entry(bool sso, bool portal)
     {
         internal readonly bool Sso = sso;
+        internal readonly bool Portal = portal;
         internal readonly SemaphoreSlim Gate = new(1);
         internal readonly Guid Generation = Guid.NewGuid();
         internal ConsoleTokens Tokens = null!;
@@ -29,18 +30,20 @@ internal sealed class ConsoleSessions : IDisposable
         if (input.Restore || input.Logout)
         {
             if (!_sessions.TryGetValue<Entry>(key, out var entry) || entry == null)
-                return Results.Unauthorized();
+                return input.Logout ? Results.Unauthorized() : Results.NoContent();
             await entry.Gate.WaitAsync(ct);
             try
             {
-                if (_sessions.Get(key) != entry) return Results.Unauthorized();
+                if (_sessions.Get(key) != entry)
+                    return input.Logout ? Results.Unauthorized() : Results.NoContent();
                 if (input.Logout)
                 {
                     Forget(ctx, key);
-                    return await identity.LoginAsync(new(null, null, entry.Tokens.Refresh, true, entry.Sso), ct);
+                    return await identity.LoginAsync(new(null, null, entry.Tokens.Refresh, true, entry.Sso, Portal: entry.Portal), ct);
                 }
+                if (entry.Portal != input.Portal) return Results.NoContent();
                 if (entry.Until > DateTimeOffset.UtcNow.AddSeconds(30)) return Access(entry);
-                var renewed = await identity.LoginAsync(new(null, null, entry.Tokens.Refresh, Sso: entry.Sso), ct);
+                var renewed = await identity.LoginAsync(new(null, null, entry.Tokens.Refresh, Sso: entry.Sso, Portal: entry.Portal), ct);
                 if (renewed is Ok<ConsoleTokens> { Value: { } tokens })
                     return Save(key, entry, tokens);
                 if (renewed is UnauthorizedHttpResult) Forget(ctx, key);
@@ -53,7 +56,7 @@ internal sealed class ConsoleSessions : IDisposable
         _sessions.Remove(key);
         key = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
         ctx.Response.Cookies.Append(Cookie, key, Options());
-        return Save(key, new Entry(input.Sso), issued);
+        return Save(key, new Entry(input.Sso, input.Portal), issued);
     }
 
     private IResult Save(string key, Entry entry, ConsoleTokens tokens)

@@ -1954,6 +1954,21 @@ namespace DnsServerCore
                 _webService.Use(WebServiceHttpsRedirectionMiddleware);
 
             _webService.UseDefaultFiles();
+            // Optional console lists override their packaged defaults. Resolve them before
+            // static file handling so both versions use the same cache and security headers.
+            var webFiles = _webService.Environment.WebRootFileProvider;
+            _webService.Use(delegate (HttpContext context, Func<Task> next)
+            {
+                var request = context.Request;
+                if ((HttpMethods.IsGet(request.Method) || HttpMethods.IsHead(request.Method)) &&
+                    request.Path.Value is "/json/quick-block-lists-custom.json" or
+                        "/json/quick-forwarders-list-custom.json" or "/json/dnsclient-server-list-custom.json" &&
+                    !webFiles.GetFileInfo(request.Path.Value).Exists)
+                {
+                    request.Path = request.Path.Value.Replace("-custom.json", "-builtin.json");
+                }
+                return next();
+            });
             _webService.UseStaticFiles(new StaticFileOptions()
             {
                 OnPrepareResponse = delegate (StaticFileResponseContext ctx)

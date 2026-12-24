@@ -60,6 +60,7 @@ APP_ANCHORS=(
     TechnitiumLibrary.Net.dll TechnitiumLibrary.Security.OTP.dll
     Renci.SshNet.dll Certes.dll
     www/index.html dohwww/index.html named.root root-anchors.xml
+    www/css/trustforge.css www/img/trustforge.svg www/js/trustforge.js www/js/trustforge-i18n.js
 )
 
 log() { printf '  %s\n' "$*"; }
@@ -320,6 +321,7 @@ which it resolves relative to the package root."
     done
 
     install -m 0644 "$REPO_ROOT/deploy/CONSOLE.md" "$stage/$top/docs/CONSOLE.md"
+    sed -i 's|(../OPERATIONS.md)|(OPERATIONS.md)|g' "$stage/$top/docs/CONSOLE.md"
     install -m 0644 "$REPO_ROOT/IDENTITY.md" "$stage/$top/docs/IDENTITY.md"
     install -m 0644 "$REPO_ROOT/TrustForge.Api/keycloak/trustforge-web.json" "$stage/$top/deploy/bare-metal/keycloak/trustforge-web.json"
     install -m 0755 "$REPO_ROOT/deploy/bare-metal/setup-identity.py" "$stage/$top/deploy/bare-metal/setup-identity.py"
@@ -361,7 +363,7 @@ For an existing all-in-one deployment from 88744731, use the offline upgrade ins
 Read docs/BAREMETAL.md before installation. The all-in-one installer downloads dependencies,
 configures local DNS, PostgreSQL, Keycloak, step-ca and HTTPS, and switches the host resolver.
 Enter your internal DNS zone when prompted or pass --zone for unattended installation.
-Open https://api.<your-zone>/ on your intranet. See docs/CONSOLE.md for sign-in instructions.
+Open https://portal.<your-zone>/ on your intranet. See docs/OPERATIONS.md for upgrade and recovery.
 For the site-specific Nextcloud example see docs/nextcloud-10.0.0.13.md and docs/nextcloud-13.sh.
 EOF
     chmod 0644 "$stage/$top/README.md"

@@ -526,6 +526,7 @@ namespace DnsServerCore
 
                 jsonWriter.WriteBoolean("hasDefaultCredentials", _dnsWebService._authManager.HasDefaultCredentials());
                 jsonWriter.WriteBoolean("ssoEnabled", _dnsWebService._ssoEnabled);
+                jsonWriter.WriteBoolean("preferSso", _dnsWebService._ssoEnabled && _dnsWebService._authManager.SsoClientId == "tf-technitium");
             }
 
             public async Task SsoLoginAsync(HttpContext context)

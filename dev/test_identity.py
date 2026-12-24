@@ -112,7 +112,9 @@ def test(api):
             user=json.load(response)
             assert 'PlatformAdmin' in user['portal_roles'] and user['preferred_username']=='operator', user.keys()
             assert ('tf-access-nextcloud' in user['portal_roles']) == granted
-            assert 'trustforge-api' not in str(access.get('aud',''))
+            assert 'trustforge-api' in access['aud'] and access['azp']=='tf-portal'
+            assert 'PlatformAdmin' in access['role']
+            assert ('tf-access-nextcloud' in access['role']) == granted
         if app=='nextcloud':
             user = claims('id_token')
             assert user['sub'] and user['preferred_username']=='operator' and user['email']==env['TF_OIDC_DEV_EMAIL']

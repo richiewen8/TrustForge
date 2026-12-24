@@ -6,7 +6,7 @@
     <Nullable>enable</Nullable>
     <!-- The only version source of truth in this repository. deploy/release/make-package.sh reads
          it, and CI asserts the release tag equals it; nothing else declares a TrustForge version. -->
-    <Version>0.1.4</Version>
+    <Version>0.2.0</Version>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <RootNamespace>TrustForge.Api</RootNamespace>
     <AssemblyName>TrustForge</AssemblyName>
@@ -14,7 +14,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="Console/*.html;Console/*.css;Console/*.js" />
+    <EmbeddedResource Include="Console/*.html;Console/*.css;Console/*.js;Console/favicon.svg" />
     <EmbeddedResource Include="../deploy/bare-metal/enroll-server.py;../deploy/bare-metal/https-check.py;../deploy/bare-metal/install-target-helper.sh;../remote-helper/trustforge-certctl">
       <LogicalName>Enrollment.%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>

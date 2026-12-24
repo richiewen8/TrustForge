@@ -17,6 +17,29 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 */
 
+function loadConsoleList(name, render) {
+    function load(variant) {
+        $.getJSON("json/" + name + "-" + variant + ".json")
+            .done(function (items) {
+                if (Array.isArray(items))
+                    render(items);
+                else
+                    failed();
+            })
+            .fail(failed);
+
+        function failed() {
+            // Older servers may not resolve optional files. Also recover from malformed JSON.
+            if (variant === "custom")
+                load("builtin");
+            else
+                showAlert("danger", "Error!", "Failed to load list: " + name);
+        }
+    }
+
+    load("custom");
+}
+
 function htmlEncode(value) {
     return $('<div/>').text(value).html().replace(/"/g, "&quot;");
 }

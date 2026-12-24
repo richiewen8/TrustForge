@@ -42,6 +42,22 @@ def configure(kc, host):
             raise SystemExit('tf-portal 客户端冲突 ' + key)
     if any(actual['attributes'].get(k) != v for k,v in client['attributes'].items()):
         raise SystemExit('tf-portal 非托管客户端或 PKCE 配置冲突')
+    # Add only the two managed mappers. Never replace a customized role mapping.
+    models = endpoint + '/protocol-mappers/models'
+    current = {m['name']: m for m in call(models)}
+    for desired in (
+        mapper('workspace-audience', 'oidc-audience-mapper',
+               {'included.client.audience':'trustforge-api', 'access.token.claim':'true','id.token.claim':'false'}),
+        mapper('workspace-roles', 'oidc-usermodel-realm-role-mapper',
+               {'claim.name':'role','jsonType.label':'String','multivalued':'true',
+                'access.token.claim':'true','userinfo.token.claim':'false','id.token.claim':'false'})
+    ):
+        found = current.get(desired['name'])
+        if not found:
+            call(models, desired)
+        elif (found['protocolMapper'] != desired['protocolMapper'] or
+              any(found['config'].get(k) != v for k,v in desired['config'].items())):
+            raise SystemExit('tf-portal 映射冲突 ' + desired['name'])
     scopes = endpoint + '/scope-mappings/realm'
     existing = {r['name'] for r in call(scopes)}
     roles = [r for r in call('roles?max=1000') if r['name'] in ROLES and r['name'] not in existing]

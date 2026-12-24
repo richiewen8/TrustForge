@@ -81,10 +81,16 @@ public sealed class ConsoleStore(IDbContextFactory<TrustForgeDbContext> factory)
         };
     }
 
-    public async Task<bool> ConfigureAsync(Guid id, bool enabled, bool renewal, TimeSpan lead, CancellationToken ct)
+    public async Task<bool> ConfigureAsync(Guid id, bool enabled, bool renewal, TimeSpan lead, CancellationToken ct,
+        string? name = null, string? owner = null, string? environment = null, DateTimeOffset? updatedAt = null)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
-        var count = await db.ManagedServices.Where(s => s.Id == id).ExecuteUpdateAsync(set => set
+        var target = db.ManagedServices.Where(s => s.Id == id);
+        if (updatedAt.HasValue) target = target.Where(s => s.UpdatedAt == updatedAt.Value);
+        var count = await target.ExecuteUpdateAsync(set => set
+            .SetProperty(s => s.Name, s => name ?? s.Name)
+            .SetProperty(s => s.Owner, s => owner ?? s.Owner)
+            .SetProperty(s => s.Environment, s => environment ?? s.Environment)
             .SetProperty(s => s.Enabled, enabled)
             .SetProperty(s => s.RenewalEnabled, renewal)
             .SetProperty(s => s.RenewalLeadTime, lead)

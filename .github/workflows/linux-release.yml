@@ -223,6 +223,11 @@ jobs:
           cmp TrustForge/deploy/bare-metal/setup-dr.sh "$TF_UNPACKED/deploy/bare-metal/setup-dr.sh"
           python3 -B TrustForge/dev/test_dr.py
           node --check TrustForge/TrustForge.Api/Console/console.js
+          (cd TrustForge && node dev/test-console-edit.cjs)
+          for asset in index.html css/trustforge.css img/trustforge.svg js/{common,main,auth,dnsclient,trustforge,trustforge-i18n}.js; do
+            cmp "TrustForge/DnsServerCore/www/$asset" "$TF_UNPACKED/app/www/$asset"
+            if [[ $asset == *.js ]]; then node --check "$TF_UNPACKED/app/www/$asset"; fi
+          done
           cmp TrustForge/deploy/bare-metal/ca-portal.py "$TF_UNPACKED/deploy/bare-metal/ca-portal.py"
           cmp TrustForge/deploy/upgrade-ca.sh "$TF_UNPACKED/deploy/upgrade-ca.sh"
 

@@ -204,11 +204,12 @@ register_and_issue() {
 
     local service_id
     service_id=""
-    if [[ $name == ca || $name == portal || $name == dns ]]; then
+    if [[ $TARGET_HOST == 127.0.0.1 ]]; then
         service_id=$(curl -fsS "${API_URL}/api/v1/console" -H "Authorization: Bearer $access_token" |
             python3 -c '
 import json,sys,uuid
-rows = [s for s in json.load(sys.stdin)["inventory"]["services"] if s["name"] == "nginx-"+sys.argv[3]]
+rows = [s for s in json.load(sys.stdin)["inventory"]["services"]
+        if s["host"] == "127.0.0.1" and (s["chainPath"] == sys.argv[2] or s["healthCheckId"] == "nginx-health-"+sys.argv[3])]
 if rows:
     s, = rows
     if (s["sans"] != [sys.argv[1]] or s["host"] != "127.0.0.1" or s["chainPath"] != sys.argv[2]
@@ -405,12 +406,19 @@ server {
     ssl_certificate_key /etc/nginx/trustforge/portal/current/private-key.pem;
     ssl_protocols TLSv1.2 TLSv1.3;
     root /var/www/trustforge-portal;
-    add_header Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' https://$login; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" always;
+    add_header Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'" always;
     add_header Referrer-Policy no-referrer always;
     add_header Cache-Control no-store always;
     add_header X-Content-Type-Options nosniff always;
     location = / { try_files /index.html =404; }
     location ~ ^/(portal[.](js|css)|config[.]json)$ { try_files \$uri =404; }
+    location = /api/v1/session { return 404; }
+    location ~ ^/(console[.](css|js)$|favicon[.]ico$|api/v1/) {
+        proxy_pass http://127.0.0.1:5000;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Real-IP \$remote_addr;
+    }
     location / { return 404; }
 }
 EOF
@@ -432,7 +440,19 @@ EOF
             tf_die "login redirect failed"
         fi
     fi
-    tf_ok "应用门户 https://$host/"
+    local api_site=/etc/nginx/sites-available/trustforge-api.conf
+    [[ -f $api_site && ! -L $api_site && $api_site -ef /etc/nginx/sites-enabled/trustforge-api.conf ]] ||
+        tf_die "请检查 API 站点路径"
+    if ! grep -Fq '# TrustForge workspace entry' "$api_site"; then
+        grep -Eq '^[[:space:]]*location / \{' "$api_site" || tf_die "请检查 API 站点代理配置"
+        cp -p "$api_site" "$backup/api"
+        sed -i "/^[[:space:]]*location \\/ {/i\    # TrustForge workspace entry\n    location = / { return 302 https://$host/; }\n    location = /emergency { proxy_pass http://127.0.0.1:5000/; }" "$api_site"
+        if ! nginx -t || ! systemctl reload nginx; then
+            cp -p "$backup/api" "$api_site"
+            tf_die "API 入口切换失败"
+        fi
+    fi
+    tf_ok "统一工作台 https://$host/  应急管理 https://$api/emergency"
     setup_dns_console "$fingerprint" "$api" "dns.${host#portal.}"
 }
 

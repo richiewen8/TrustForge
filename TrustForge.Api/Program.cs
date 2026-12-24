@@ -69,7 +69,8 @@ if ((builder.Configuration.GetValue<bool>("CertificateJobs:Worker:Enabled") || s
     builder.Services.AddHostedService<RenewalSchedulerWorker>();
     builder.Services.AddHostedService<ExpiryReminderWorker>();
 }
-builder.Services.AddHostedService<DnsServerHostedService>();
+builder.Services.AddSingleton<DnsServerHostedService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<DnsServerHostedService>());
 
 if (runMigrations)
 {

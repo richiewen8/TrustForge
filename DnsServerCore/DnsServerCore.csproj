@@ -172,6 +172,9 @@
 		<Content Include="www\css\main.css">
 			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
 		</Content>
+		<Content Include="www\css\trustforge.css;www\js\trustforge.js;www\js\trustforge-i18n.js;www\img\trustforge.svg">
+			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+		</Content>
 		<Content Include="www\fonts\fontawesome-webfont.eot">
 			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
 		</Content>

@@ -1,4 +1,4 @@
-﻿/*
+/*
 Technitium DNS Server
 Copyright (C) 2026  Shreyas Zare (shreyas@technitium.com)
 
@@ -19,10 +19,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 var refreshTimerHandle;
 var reverseProxyDetected = false;
-var quickBlockLists = null;
-var quickForwardersList = null;
+var quickBlockLists = [];
+var quickForwardersList = [];
 
-function showPageLogin(autoLogin) {
+function showPageLogin(autoLogin, preferSso) {
+    document.body.classList.remove("tf-signed", "tf-open");
     hideAlert();
 
     localStorage.removeItem("token");
@@ -53,13 +54,26 @@ function showPageLogin(autoLogin) {
             else
                 $("#divLoginSso").hide();
 
-            if (autoLogin && responseJSON.hasDefaultCredentials)
+            if (preferSso && responseJSON.preferSso && location.protocol === "https:" && !sessionData) {
+                // Stop a redirect loop if the browser rejected the callback cookie.
+                try {
+                    var now = Date.now();
+                    var last = Number(sessionStorage.getItem("tf.dns.sso"));
+                    if (!last || now - last > 60000) {
+                        sessionStorage.setItem("tf.dns.sso", String(now));
+                        location.replace("/sso/login");
+                    }
+                } catch (_) { /* The explicit OpenID Connect button remains available. */ }
+            }
+            else if (autoLogin && responseJSON.hasDefaultCredentials)
                 login("admin", "admin");
         }
     });
 }
 
 function showPageMain() {
+    document.body.classList.add("tf-signed");
+    try { sessionStorage.removeItem("tf.dns.sso"); } catch (_) { }
     hideAlert();
 
     $("#txtUser").val("");
@@ -277,10 +291,6 @@ $(function () {
     initTheme();
     initUpdateNotificationMenu();
 
-    var headerHtml = $("#header").html();
-
-    $("#header").html("<div class=\"title\"><a href=\".\"><img src=\"img/logo25x25.png\" alt=\"Technitium Logo\" /><span class=\"text\" style=\"color: #ffffff;\">Technitium</span></a>" + headerHtml + "</div>");
-    $("#footer").html("<div class=\"content\">TrustForge | Embedded DNS Service | <a href=\"#\" onclick=\"showAbout(); return false;\">About</a></div>");
 
     loadQuickBlockLists();
     loadQuickForwardersList();
@@ -818,31 +828,7 @@ function checkForUpdate(force) {
 }
 
 function loadQuickBlockLists() {
-    $.ajax({
-        type: "GET",
-        url: "json/quick-block-lists-custom.json",
-        dataType: "json",
-        cache: false,
-        async: false,
-        success: function (responseJSON, status, jqXHR) {
-            loadQuickBlockListsFrom(responseJSON);
-        },
-        error: function (jqXHR, textStatus, errorThrown) {
-            $.ajax({
-                type: "GET",
-                url: "json/quick-block-lists-builtin.json",
-                dataType: "json",
-                cache: false,
-                async: false,
-                success: function (responseJSON, status, jqXHR) {
-                    loadQuickBlockListsFrom(responseJSON);
-                },
-                error: function (jqXHR, textStatus, errorThrown) {
-                    showAlert("danger", "Error!", "Failed to load Quick Forwarders list: " + jqXHR.status + " " + jqXHR.statusText);
-                }
-            });
-        }
-    });
+    loadConsoleList("quick-block-lists", loadQuickBlockListsFrom);
 }
 
 function loadQuickBlockListsFrom(responseJSON) {
@@ -857,31 +843,7 @@ function loadQuickBlockListsFrom(responseJSON) {
 }
 
 function loadQuickForwardersList() {
-    $.ajax({
-        type: "GET",
-        url: "json/quick-forwarders-list-custom.json",
-        dataType: "json",
-        cache: false,
-        async: false,
-        success: function (responseJSON, status, jqXHR) {
-            loadQuickForwardersListFrom(responseJSON);
-        },
-        error: function (jqXHR, textStatus, errorThrown) {
-            $.ajax({
-                type: "GET",
-                url: "json/quick-forwarders-list-builtin.json",
-                dataType: "json",
-                cache: false,
-                async: false,
-                success: function (responseJSON, status, jqXHR) {
-                    loadQuickForwardersListFrom(responseJSON);
-                },
-                error: function (jqXHR, textStatus, errorThrown) {
-                    showAlert("danger", "Error!", "Failed to load Quick Forwarders list: " + jqXHR.status + " " + jqXHR.statusText);
-                }
-            });
-        }
-    });
+    loadConsoleList("quick-forwarders-list", loadQuickForwardersListFrom);
 }
 
 function loadQuickForwardersListFrom(responseJSON) {
@@ -2668,6 +2630,11 @@ function refreshDashboard(hideLoader) {
                 $("#divDashboardStatsTotalDroppedPercentage").text("0%");
             }
 
+            TrustForgeUI.stats(responseJSON.response);
+            if (!hideLoader) {
+                divDashboardLoader.hide();
+                divDashboard.show();
+            }
             //main chart
 
             //fix labels
@@ -2856,10 +2823,7 @@ function refreshDashboard(hideLoader) {
                 $("#tableTopBlockedDomains").html(tableHtmlRows);
             }
 
-            if (!hideLoader) {
-                divDashboardLoader.hide();
-                divDashboard.show();
-            }
+            TrustForgeUI.dashboardReady();
         },
         invalidToken: function () {
             showPageLogin();
@@ -3222,7 +3186,7 @@ function initTheme() {
     }
 
     const currentTheme = localStorage.getItem("theme");
-    changeTheme(currentTheme);
+    changeTheme(currentTheme || "light");
 }
 
 function changeTheme(newTheme) {

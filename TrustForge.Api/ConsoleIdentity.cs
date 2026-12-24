@@ -6,7 +6,7 @@ using TrustForge.Core.Security;
 namespace TrustForge.Api;
 
 internal sealed record ConsoleLogin(string? Username, string? Password, string? RefreshToken, bool Logout = false,
-    bool Sso = false, string? Code = null, string? Verifier = null, bool Restore = false);
+    bool Sso = false, string? Code = null, string? Verifier = null, bool Restore = false, bool Portal = false);
 internal sealed record ConsoleTokens(string Access, string Refresh, int Seconds, int RefreshSeconds);
 internal sealed record NewUser(string Username, string Password, string Role, string Email);
 internal sealed record UserChange(string? Role, bool? Grant, bool? Enabled);
@@ -39,7 +39,15 @@ internal sealed class ConsoleIdentity(IHttpClientFactory clients, IConfiguration
     public async Task<IResult> LoginAsync(ConsoleLogin input, CancellationToken ct)
     {
         if (input.Sso && !SsoEnabled) return Results.BadRequest();
-        Dictionary<string,string> form = new() { ["client_id"] = input.Sso ? "trustforge-web" : "trustforge-cli" };
+        var redirect = _redirect;
+        if (input.Portal)
+        {
+            var zone = config["TechnitiumDns:AllowedZones:0"];
+            if (!input.Sso || string.IsNullOrEmpty(zone) || Uri.CheckHostName(zone) != UriHostNameType.Dns)
+                return Results.BadRequest();
+            redirect = $"https://portal.{zone}/";
+        }
+        Dictionary<string,string> form = new() { ["client_id"] = input.Portal ? "tf-portal" : input.Sso ? "trustforge-web" : "trustforge-cli" };
         if (!string.IsNullOrEmpty(input.RefreshToken))
         {
             form["refresh_token"] = input.RefreshToken;
@@ -51,7 +59,7 @@ internal sealed class ConsoleIdentity(IHttpClientFactory clients, IConfiguration
             form["grant_type"] = "authorization_code";
             form["code"] = input.Code;
             form["code_verifier"] = input.Verifier;
-            form["redirect_uri"] = _redirect!;
+            form["redirect_uri"] = redirect!;
         }
         else if (!input.Sso && !input.Logout && !string.IsNullOrWhiteSpace(input.Username) && !string.IsNullOrEmpty(input.Password))
         {

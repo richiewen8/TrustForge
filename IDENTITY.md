@@ -27,7 +27,7 @@ curl -fsS https://id.trustforge.internal/realms/trustforge-dev/.well-known/openi
 python3 -c 'import sys,json; print(json.load(sys.stdin)["issuer"])'
 ```
 
-控制台点击「使用 Keycloak 单点登录」，浏览器通过授权码与 PKCE S256 登录。原密码入口不会建立浏览器单点登录会话，仍依赖本地 Keycloak。不要关闭各服务的应急管理员入口。
+v0.2.0 一体机统一从 `https://portal.trustforge.internal/` 登录。tf-portal 使用精确 HTTPS 回调、授权码与 PKCE S256。工作台通过同源 /api/v1/session/browser 在服务端换取和续订令牌。workspace-audience 设置 trustforge-api 受众，workspace-roles 提供 role 声明。/api/v1/workspace 要求令牌来自 tf-portal，管理接口另行校验平台角色。独立 API 安装仍可使用 trustforge-web。一体机的 /emergency 密码入口仍依赖本地 Keycloak。保留各服务应急账号。
 
 ## 2. 分配权限
 
@@ -69,17 +69,23 @@ Nextcloud 和 DNS 使用不同的客户端密钥。由管理员在 10.0.0.11 的
 sudo python3 -c 'import json; print(json.load(open("/etc/trustforge/secrets/identity-clients.json"))["nextcloud"]["secret"])'
 ```
 
+### DNS 首页与应急登录
+
+在绑定 tf-technitium 的 HTTPS 控制台，使用新会话打开 `https://dns.trustforge.internal/` 将优先进入 Keycloak。日常从门户使用「高级 DNS 控制台」。如身份服务故障，在新无痕窗口访问 `https://dns.trustforge.internal/?local=1`，使用独立的 Technitium 本地凭据。已有登录、回调错误和退出路径不会强制重新跳转。
+
 ### 首次输入密码又回到 Keycloak 登录页
 
 旧版初始化时，复制的浏览器认证流程挂在应用流程内，但保留了顶层标志。已登录 Keycloak 的浏览器可能可以通过，空会话提交密码却反复出现登录表单，最后触发 authentication_expired。用本版本的 setup-identity.py 在 10.0.0.11 上只修复指定客户端。仅需上传脚本，无须重装或重启。执行前备份 Keycloak，确认使用内置领域和本机管理凭据。
 
 ```bash
 sudo python3 setup-identity.py --repair-login nextcloud
+sudo python3 setup-identity.py --repair-login technitium
+sudo python3 setup-identity.py --repair-login stalwart
 ```
 
 命令核对客户端托管标记、流程绑定和拒绝未授权用户的条件，仅在需要时把 tf-login-nextcloud-browser 的 topLevel 设为 false。保留父流程、角色、回调、密钥和已有用户。若提示引用冲突，请先检查是否另有客户端或领域直接使用此流程。对已部署的 Mailnora 或 Technitium 可分别指定 stalwart 或 technitium。
 
-关闭全部无痕窗口，新开窗口从 Nextcloud 登录页发起，先不要登录其他应用。授权账号应返回 Nextcloud，未授权账号应被拒绝。不要刷新旧表单。仍失败时仅记录新请求的 UTC 时间、主机名、路径和状态码。
+新装与完整升级自动检查这三项。手动修复时只运行对应应用的一条命令，Mailnora 仍使用内部标识 stalwart。关闭全部无痕窗口，新开窗口从目标应用发起，先不要登录其他应用。授权账号应返回目标应用，未授权账号应被拒绝。不要刷新旧表单。仍失败时仅记录新请求的 UTC 时间、主机名、路径和状态码。
 
 ### 已有客户端报告 invalid_scope
 

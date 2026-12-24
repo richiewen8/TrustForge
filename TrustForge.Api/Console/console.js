@@ -17,6 +17,15 @@ const pages={
 const states={Queued:'排队中',Connecting:'连接中',GeneratingCsr:'生成请求',CreatingOrder:'创建订单',AwaitingChallenge:'验证域名',Signing:'签发中',Staging:'准备部署',Activating:'启用中',Verifying:'验证中',Succeeded:'已完成',Failed:'失败',FailedRolledBack:'已回滚',RollbackFailed:'回滚失败',Cancelled:'已取消'};
 let session,refreshing,model,services=[],certs=[],jobs=[],admin,operator,page='home',zone='',records=[],users=[],offset=0,query='',epoch=0,poll,timer;
 const secureSession=location.protocol==='https:';
+const workspace=globalThis.TFWorkspace;
+let member,activity,dnsStats;
+if(workspace)Object.assign(pages,{
+ desk:['工作台','',pages.home[2]],profile:['个人中心','',pages.users[2]],
+ alerts:['告警中心','最近 100 条证书告警与投递记录','M6 9a6 6 0 0 1 12 0v5l2 3H4l2-3zM10 20h4'],
+ audit:['操作审计','最近的证书任务、部署版本和吊销记录',pages.jobs[2]],
+ cloud:['','','M6 18a5 5 0 0 1-1-10A7 7 0 0 1 19 10a4 4 0 0 1-1 8z'],
+ mail:['','','M2 5h20v14H2zM2 5l10 8 10-8']
+});
 let ca;
 let health=new Map(),scan=0,scanning=false,recovery={};
 const icon=k=>'<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="'+pages[k][2]+'"/></svg>';
@@ -30,14 +39,16 @@ const row=(...cells)=>'<tr>'+cells.map(c=>'<td class="wrap">'+c+'</td>').join(''
 const nameOf=s=>'<strong>'+esc(s.name)+'</strong><small>'+esc(s.sans.join(' · '))+'</small>';
 function toast(text){clearTimeout(timer);$('#toast').textContent=text;$('#toast').hidden=false;timer=setTimeout(()=>$('#toast').hidden=true,5000)}
 function reset(){
+ member=activity=dnsStats=null;admin=operator=false;
  scan++;scanning=false;health.clear();refreshing=null;
  try{sessionStorage.removeItem('trustforge.page')}catch{}
  epoch++;clearTimeout(poll);session=null;model=null;services=[];jobs=[];certs=[];records=[];users=[];page='home';zone='';query='';offset=0;
  $('dialog').close();$('#fields').replaceChildren();$('#content').replaceChildren();$('#app').hidden=true;$('#login').hidden=false;
 }
 async function login(body){
+ if(workspace)body={...body,portal:true};
  const r=await fetch('/api/v1/session'+(secureSession?'/browser':''),{method:'POST',headers:{'Content-Type':'application/json','X-TrustForge-Console':'1'},body:JSON.stringify(body)});
- if(body.restore&&r.status===401)return null;
+ if(body.restore&&(r.status===204||r.status===401))return null;
  if(!r.ok)throw Error(r.status===401?'账号或密码错误，或登录已过期':r.status===429?'登录过于频繁，请稍后再试':'本地身份服务连接失败');
  if(body.logout)return;
  const t=await r.json();return {...t,sso:t.sso??!!body.sso,until:Date.now()+1000*(t.seconds-30)};
@@ -73,6 +84,7 @@ $('#signin').onsubmit=async e=>{
  finally{f.querySelector('button').disabled=false}
 };
 $('#logout').onclick=async()=>{
+ if(workspace)return workspace.logout().catch(()=>toast('请确认身份服务已退出'));
  const {refresh:refreshToken,sso}=session;reset();
  try{await login({refreshToken,sso,logout:true})}catch{$('#signin output').textContent='无法确认服务器已退出，请关闭浏览器并检查连接'}
 };
@@ -128,6 +140,7 @@ async function configureSso(){
  }finally{if(callback)form.querySelector('button').disabled=false}
 }
 async function start(){
+ if(workspace)return workspace.start().catch(workspace.fail);
  const hash=new URLSearchParams(location.hash.slice(1));
  if(secureSession&&hash.get('sso')!=='portal'&&!hash.has('code')&&!hash.has('error')){
   $('#login').hidden=true;
@@ -140,12 +153,23 @@ async function start(){
   }catch(e){if(model){toast(e.message);return}reset();$('#signin output').textContent=e.message}
   $('#login').hidden=false;
  }
- await configureSso();
+ if(location.pathname!=='/emergency')await configureSso();
 }
 start();
 $('#menu').onclick=()=>$('aside').classList.toggle('open');
 $('#reload').onclick=()=>load().then(()=>page==='health'&&inspectAll()).catch(e=>toast(e.message));
 function nav(){
+ if(workspace){
+  const links=workspace.menu(member.roles);
+  const groups={home:workspace.t('基础设施','Infrastructure'),users:workspace.t('身份与权限','Identity'),health:workspace.t('系统运维','Operations')};
+  $('nav').innerHTML=links.map(k=>(groups[k]?'<small>'+groups[k]+'</small>':'')+
+   '<button data-action="go" data-id="'+k+'" class="'+(page===k?'active':'')+'">'+icon(k)+workspace.navTitle(k)+'</button>').join('');
+  $('#account').textContent=member.name;
+  $('#role').textContent=member.roles.map(r=>roles[r]).filter(Boolean).join(' · ')||workspace.t('普通用户','Member');
+  $('#crumb').textContent=$('#title').textContent=workspace.navTitle(page);
+  $('#subtitle').textContent=pages[page][1];
+  return;
+ }
  $('nav').innerHTML=Object.keys(pages).filter(k=>admin||!['dns','users','recovery'].includes(k)).map(k=>
   (k==='cert'?'<small>证书服务</small>':k===(admin?'dns':'server')?'<small>基础设施</small>':'')+
   '<button data-action="go" data-id="'+k+'" class="'+(page===k?'active':'')+'">'+icon(k)+pages[k][0]+'</button>').join('');
@@ -155,6 +179,18 @@ function nav(){
 }
 async function load(){
  const id=++epoch;clearTimeout(poll);
+ if(workspace){
+  const me=await api('workspace');if(id!==epoch)return;
+  member=me;
+  if(!workspace.menu(me.roles).includes(page))page='desk';
+  if(page==='desk'||page==='profile'){
+   admin=operator=false;model=null;services=[];certs=[];jobs=[];records=[];users=[];activity=null;
+   sessionStorage.setItem('trustforge.page',page);
+   $('#app').hidden=false;$('#login').hidden=true;nav();
+   $('#actions').replaceChildren();$('#content').innerHTML=workspace.content(me);
+   return;
+  }
+ }
  const m=await api('console');if(id!==epoch)return;
  model=m;({services,certificates:certs,jobs}=m.inventory);admin=m.roles.includes('PlatformAdmin');operator=admin||m.roles.includes('CertificateOperator');
  if(!admin&&['users','dns','recovery'].includes(page))page='home';
@@ -162,6 +198,10 @@ async function load(){
  $('#app').hidden=false;$('#login').hidden=true;nav();
  $('#actions').innerHTML='';$('#content').innerHTML='<div class="empty">正在加载…</div>';
  try{
+  if(page==='alerts'||page==='audit'){
+   const result=await api(page==='alerts'?'certificate-alerts?limit=100':'audit/export?limit=100');
+   if(id!==epoch)return;activity=result;
+  }
   if(page==='recovery'){
    const result=await api('admin/recovery');if(id!==epoch)return;recovery=result;
   }
@@ -169,6 +209,7 @@ async function load(){
    const status=await api('ca');if(id!==epoch)return;ca=status;
   }
   if(page==='dns'){
+   const stats=await api('admin/dns/overview');if(id!==epoch)return;dnsStats=stats;
    if(!m.zones.includes(zone))zone=m.zones[0];
    const list=zone?await api('admin/dns?zone='+encodeURIComponent(zone)):[];if(id!==epoch)return;records=list;
   }
@@ -258,7 +299,7 @@ function caPanel(actions){
  if(!ca?.configured)return '<div class="notice">本机尚未配置 CA 门户，请按操作文档完成一体化升级。</div>';
  const link=(url,label)=>'<a target="_blank" rel="noopener noreferrer" href="'+esc(url)+'">'+esc(label)+'</a>';
  const status=ok=>ok?tag('正常','good'):tag('检查失败','bad');
- const site=services.find(s=>s.name==='nginx-ca');
+ const site=services.find(s=>s.host==='127.0.0.1'&&s.healthCheckId==='nginx-health-ca'&&s.chainPath==='/etc/nginx/trustforge/ca/current/chain.pem');
  actions.innerHTML=btn('go','证书健康检查','health')+link(ca.origin,'打开证书门户 ↗');
  const item=(name,c,file)=>{
   const left=Math.ceil((Date.parse(c.until)-Date.now())/86400000);
@@ -300,9 +341,20 @@ function recoveryPanel(actions){
  table('DNS 主从同步','主区|辅助机|主 / 从 SOA|最近检查|操作',p?[row(esc(p.zone),esc(p.address),esc((e.primary??'—')+' / '+(e.secondary??'—')),badge(e)+'<small>'+date(e.finished)+'</small>',op('sync')+op('probe'))]:[],'请先配置两端 TSIG 和辅助区，在主机用 trustforge-dr peer 绑定辅助机。');
 }
 function render(){
+ if(workspace&&['desk','profile'].includes(page))return;
  const main=$('#content'), actions=$('#actions');
  let html=!model.worker&&['home','cert','renew'].includes(page)?'<div class="notice">证书任务处理器未启用，新任务将等待处理。</div>':'';
- const search='<input id="filter" type="search" placeholder="搜索名称、域名或地址" aria-label="筛选列表">';
+ const search='<input id="filter" type="search" placeholder="搜索名称、域名、地址、负责人或环境" aria-label="筛选列表">';
+ if(page==='alerts')html+=table('证书告警','发生时间|服务|级别 / 阶段|摘要|投递 / 尝试次数',activity.map(x=>row(
+  date(x.occurredAt),esc(services.find(s=>s.id===x.serviceId)?.name||x.serviceId),
+  esc(x.severity+' · '+x.stage),esc(x.summary),tag(delivery[x.deliveryState]||x.deliveryState,x.deliveryState==='Delivered'?'good':'warn')+' × '+x.attemptCount)),search);
+ if(page==='audit'){
+  actions.innerHTML=btn('exportAudit','导出 JSON','','primary');
+  html+=table('证书操作记录','类型|服务|编号|详情',[
+   ['签发任务',activity.jobs],['部署版本',activity.deploymentVersions],['吊销记录',activity.revocations]
+  ].flatMap(([type,items])=>items.map(x=>row(type,esc(services.find(s=>s.id===x.serviceId)?.name||x.serviceId),esc(x.id),
+   '<details><summary>查看记录</summary><pre>'+esc(JSON.stringify(x,null,2))+'</pre></details>'))),search);
+ }
  if(page==='recovery')html+=recoveryPanel(actions);
  if(page==='ca')html+=caPanel(actions);
  if(page==='health')html+=healthPanel(actions,search);
@@ -333,7 +385,7 @@ function render(){
  if(page==='server'){
   actions.innerHTML=(admin?btn('dnsSetup','配置内网 DNS')+btn('httpsCheck','双向验证')+btn('enroll','＋ 一键接入','','primary'):'')+
     (operator?btn('create','手动登记'):'');
-  html+=table('部署目标','服务 / 域名|SSH 地址|负责人 / 环境|状态|操作',services.map(s=>row(nameOf(s),esc(s.host)+':'+s.port,esc(s.owner)+'<small>'+esc(s.environment)+'</small>',tag(s.enabled?'已启用':'已停用',s.enabled?'good':''),btn('config','部署配置',s.id)+(operator?btn('connect','检查连接',s.id)+btn('settings','设置',s.id):''))),search);
+  html+=table('部署目标','服务 / 域名|SSH 地址|负责人 / 环境|状态|操作',services.map(s=>row(nameOf(s),esc(s.host)+':'+s.port,esc(s.owner)+'<small>'+esc(s.environment)+'</small>',tag(s.enabled?'已启用':'已停用',s.enabled?'good':''),btn('config','部署配置',s.id)+(operator?btn('connect','检查连接',s.id)+btn('edit','编辑',s.id):''))),search);
  }
  if(admin&&['jobs','server'].includes(page)&&model.checks?.length){
   const label=id=>id?services.find(s=>s.id===id)?.name||id:'主机 API';
@@ -345,6 +397,13 @@ function render(){
     r.checkedAt?date(r.checkedAt):'签发后自动验证',r.checkedAt?btn('httpsCheck','重新验证',r.pair.serviceId):'')));
  }
  if(page==='dns'){
+  if(dnsStats){
+   const s=dnsStats,percent=n=>s.totalQueries?(100*n/s.totalQueries).toFixed(2)+'%':'—';
+   html+='<h2>本机 DNS · 近一小时</h2><div class="metrics">'+[
+    ['查询总量',s.totalQueries,'服务器失败',s.totalServerFailure],['成功率',percent(s.totalNoError),'域名不存在',s.totalNxDomain],
+    ['缓存命中率',percent(s.totalCached),'当前缓存条目',s.cachedEntries],['活跃客户端',s.totalClients,'已拦截',s.totalBlocked]
+   ].map(([label,n,detail,count])=>'<div class="metric">'+label+'<b>'+esc(n)+'</b><small>'+detail+' · '+esc(count)+'</small></div>').join('')+'</div>';
+  }
   actions.innerHTML=btn('newZone','＋ 新增域名区域','',zone?'':'primary')+(zone?btn('add','＋ 添加域名记录','','primary'):'');
   html+=zone?'<p>添加子域名时只填主机名，例如填写 nas 即可创建 nas.'+esc(zone)+'。管理其他独立域名，请新增域名区域。</p>':'<p>请先新增域名区域。</p>';
   html+=table(zone||'未配置授权区域','域名|类型|记录值|TTL（秒）|操作',records.map((r,i)=>row(esc(r.name),tag(r.type),esc(r.value),r.ttl,r.locked?'受保护':btn('update','编辑',i)+btn('delete','删除',i,'link danger'))),'<select id="zone" aria-label="解析区域">'+model.zones.map(z=>'<option '+(z===zone?'selected':'')+'>'+esc(z)+'</option>').join('')+'</select>'+search);
@@ -465,6 +524,8 @@ function saveFile(blob,name){
  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),10000);
 }
 async function act(a,id){
+ if(workspace&&(a==='password'||a==='authorize'))return workspace.authorize(a==='password');
+ if(workspace&&page==='audit'&&a==='exportAudit')return saveFile(new Blob([JSON.stringify(activity,null,2)],{type:'application/json'}),'trustforge-audit.json');
  if(a==='dr'){
   const warning=['backup','nas','daily'].includes(id)?'<p>执行备份时 DNS、管理后台、身份服务和 CA 将短暂停机。请先确认辅助 DNS 和维护窗口。</p>':
    id==='sync'?'<p>将允许已绑定的辅助机通过指定 TSIG 传送主区，并启用变更通知。</p>':'<p>操作由服务器异步执行，请稍后刷新查看结果。</p>';
@@ -505,10 +566,26 @@ async function act(a,id){
   toast('正在连接目标服务器…');const r=await api(path+'/connection-test','POST');
   return toast(r.success?'SSH 和部署配置检查通过':r.error||'连接失败');
  }
- if(a==='settings')return modal('服务与续期设置',nameOf(s)+select('enabled','服务',{yes:'启用',no:'停用'},s.enabled?'yes':'no')+
+ if(a==='settings'||a==='edit'){
+  const edit=a==='edit';
+  const details=edit?'<p>'+esc(s.host)+':'+esc(s.port)+' · '+esc(s.sans.join(' · '))+'</p>'+
+   field('name','服务名称',s.name,'text','required maxlength="128"')+
+   '<div class="grid">'+field('owner','负责人',s.owner,'text','required maxlength="256"')+
+   field('environment','所属环境',s.environment,'text','required maxlength="64"')+'</div>':nameOf(s);
+  return modal(edit?'编辑服务':'调整续期策略',details+select('enabled','服务',{yes:'启用',no:'停用'},s.enabled?'yes':'no')+
   select('renew','自动续期',{yes:'开启',no:'关闭'},s.renewalEnabled?'yes':'no')+field('lead','到期前多久开始续期（分钟）',minutes(s),'number','required min="1" max="525600"')+'<p>提前时间应小于证书寿命。停用服务将阻止新申请和自动续期，已运行的任务不会中止。</p>','保存',async d=>{
-   await api(path+'/settings','PUT',{enabled:d.enabled==='yes',renewalEnabled:d.renew==='yes',leadMinutes:+d.lead});
+   const changes={enabled:d.enabled==='yes',renewalEnabled:d.renew==='yes',leadMinutes:+d.lead,updatedAt:s.updatedAt};
+   if(edit){
+    for(const k of ['name','owner','environment']){
+     if(!d[k].trim())throw Error('服务名称、负责人和所属环境不能为空');
+     changes[k]=d[k].trim();
+    }
+   }
+   await api(path+'/settings','PUT',changes);
+   health.delete(id);
+   return edit?'服务已更新':'续期策略已更新';
   });
+ }
  if(a==='config'){
   const file=id.replaceAll('-','')+'.json';
   const json=JSON.stringify(s,['certificatePath','chainPath','privateKeyPath','fileOwner','fileGroup','fileMode','remoteHelperId','reloadActionId','healthCheckId'],2);
