@@ -109,7 +109,13 @@ async function configureSso(){
     location.assign(issuer+'/protocol/openid-connect/auth?'+query);
    }catch{fail('无法启动单点登录，请允许浏览器使用会话存储')}
   };
-  if(!callback)return;
+  if(!callback){
+   if(params.get('sso')==='portal'){
+    history.replaceState(null,'',location.pathname);
+    await button.onclick();
+   }
+   return;
+  }
   const pending=JSON.parse(saved);
   if(!pending||pending.expires<Date.now()||pending.issuer!==issuer||pending.state!==params.get('state')||
      (params.has('iss')&&params.get('iss')!==issuer)||params.has('error')||!params.get('code'))throw Error();
@@ -122,7 +128,7 @@ async function configureSso(){
 }
 async function start(){
  const hash=new URLSearchParams(location.hash.slice(1));
- if(secureSession&&!hash.has('code')&&!hash.has('error')){
+ if(secureSession&&hash.get('sso')!=='portal'&&!hash.has('code')&&!hash.has('error')){
   $('#login').hidden=true;
   try{
    session=await login({restore:true});

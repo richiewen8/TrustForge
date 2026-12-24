@@ -10,9 +10,10 @@ test -x /usr/local/sbin/trustforge-certctl
 nginx -t
 bash deploy/upgrade-health.sh
 dest=/opt/trustforge/deploy/bare-metal
-install -m 0755 deploy/bare-metal/{setup-nginx-tls.sh,ca-portal.py,common.sh} "$dest/"
+install -m 0755 deploy/bare-metal/{setup-nginx-tls.sh,ca-portal.py,enable-ca-http.sh,common.sh} "$dest/"
 install -m 0644 docs/OPERATIONS.md /opt/trustforge/docs/
-bash "$dest/setup-nginx-tls.sh" --portal-only
+cp -R deploy/bare-metal/portal "$dest/"
+bash "$dest/setup-nginx-tls.sh" --portal-only --applications
 python3 - <<'PY'
 import json, pathlib
 state = pathlib.Path("/var/lib/trustforge/install.json")
@@ -23,4 +24,4 @@ meta.update(release=pathlib.Path("/opt/trustforge/app/current").resolve().name,
             packageLibrarySha=manifest["libraryGitSha"])
 state.write_text(json.dumps(meta, indent=2)+"\n")
 PY
-echo 'CA 门户已验证，请登录后台打开「CA 管理中心」。'
+echo 'CA 与统一应用门户已验证，请登录后台打开「CA 管理中心」。'

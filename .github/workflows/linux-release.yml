@@ -215,6 +215,9 @@ jobs:
       - name: Check CA portal generation and packaged helpers
         run: |
           (cd TrustForge && bash dev/test-ca-portal.sh)
+          diff -r TrustForge/deploy/bare-metal/portal "$TF_UNPACKED/deploy/bare-metal/portal"
+          node --check "$TF_UNPACKED/deploy/bare-metal/portal/portal.js"
+          (cd TrustForge && node dev/test-portal.cjs)
           cmp TrustForge/deploy/bare-metal/ca-portal.py "$TF_UNPACKED/deploy/bare-metal/ca-portal.py"
           cmp TrustForge/deploy/upgrade-ca.sh "$TF_UNPACKED/deploy/upgrade-ca.sh"
 
@@ -226,6 +229,7 @@ jobs:
           sudo apt-get -qq update && sudo apt-get -qq -y install shellcheck
           scripts=(
             "$TF_UNPACKED/deploy/upgrade-ca.sh"
+            "$TF_UNPACKED/deploy/bare-metal/enable-ca-http.sh"
             TrustForge/deploy/upgrade-console.sh
             "$TF_UNPACKED/deploy/upgrade-console.sh"
             TrustForge/deploy/bare-metal/install.sh

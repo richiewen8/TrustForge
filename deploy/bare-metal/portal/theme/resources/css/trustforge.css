@@ -1,0 +1,5 @@
+body#keycloak-bg,body.login-pf,html.login-pf body,.pf-v5-c-login,.pf-v5-c-background-image{background:radial-gradient(ellipse at 80% 0,#195756,#10243d 65%)!important}
+#kc-header-wrapper{color:white;font-weight:700;letter-spacing:.04em;text-transform:none}
+#kc-login{background:#096955;border-radius:8px}
+.pf-v5-c-login__main{border-radius:18px;overflow:hidden}
+#kc-page-title{font-weight:650}

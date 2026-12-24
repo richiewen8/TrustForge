@@ -1,0 +1,28 @@
+*{box-sizing:border-box}
+body{margin:0;background:#f2f6f8;color:#102f42;font:16px/1.55 system-ui,"Microsoft YaHei",sans-serif}
+header,nav,strong,.bar,.tools{display:flex;align-items:center;gap:14px}
+header,.bar{justify-content:space-between}
+header{background:#102f42;color:white;padding:18px max(5vw,(100% - 1080px)/2)}
+strong{font-size:20px;letter-spacing:-.5px;gap:8px}
+main{width:min(90%,1080px);margin:6vh auto}
+h1{font-size:clamp(28px,4vw,44px);margin:0;letter-spacing:-.03em;overflow-wrap:anywhere}
+h2{font-size:20px;margin:0}p{color:#536b79;margin:.4rem 0}
+.label{font-size:13px;color:#097161;font-weight:700;letter-spacing:.1em;text-transform:uppercase}
+button,a{font:inherit;cursor:pointer;text-decoration:none;color:#096e5a;font-weight:600}
+button{padding:0;background:none;border:0}
+nav button{color:#b9f1e3;font-size:14px}
+#login{padding:12px 26px;border-radius:10px;background:#096e5a;color:white;margin-top:18px}
+.bar{margin:36px 0 14px}
+#grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr));gap:16px}
+#grid a,article{border:1px solid #dbe6eb;border-radius:18px;background:white;padding:24px}
+#grid a{display:grid;grid-template-columns:auto 1fr auto;gap:0 15px;align-items:center;color:#123549}
+#grid a:hover{box-shadow:0 5px 18px #103b4910;border-color:#38a890}
+#grid a:after{content:"↗";grid-area:1/3/3/4;color:#497084}
+#grid small{font-weight:400;color:#536b79;overflow-wrap:anywhere}
+#grid svg{grid-row:span 2;width:46px;padding:11px;border-radius:14px;background:#dff6ef;stroke:#0b7664;stroke-width:1.7;fill:none}
+#grid a:nth-child(even) svg{background:#e8efff;stroke:#385baf}
+article{margin-top:32px}
+#info,.tools{display:flex;flex-wrap:wrap;gap:14px 28px;font-size:15px}
+#info{padding:18px 0;overflow-wrap:anywhere}
+.tools{border-top:1px solid #e2ebef;padding-top:16px}
+@media(max-width:500px){strong{font-size:16px}nav{gap:10px}header{padding:14px}#grid a,article{padding:18px}}

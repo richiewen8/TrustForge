@@ -67,8 +67,12 @@ section code{display:block;color:#99eedb;user-select:all}footer{font-size:14px;m
 <section><h1>内网证书服务</h1><p>为设备安装根证书，安全访问组织内的 HTTPS 服务。每台设备通常只需安装一次。</p>
 <a href="/root.cer" download>下载根证书 · DER</a><a href="/root.crt" download>下载根证书 · PEM</a>
 <p>根证书 SHA-256 指纹（DER）<code>@pin</code></p></section>
+<details lang="en"><summary>English · Install the root CA</summary>
+<p>Obtain the expected SHA-256 certificate fingerprint from your administrator through a separate trusted channel. If your device does not trust this site, ask for offline distribution or use the HTTP bootstrap page and independently verify the entire DER file. Do not bypass certificate warnings.</p>
+<p>Windows and macOS: download <a href="/root.cer">root.cer</a>, verify the SHA-256 file hash, then import into Trusted Root Certification Authorities or Keychain Access. Linux: download <a href="/root.crt">root.crt</a> and verify the certificate fingerprint with openssl x509 -in root.crt -noout -fingerprint -sha256. On Ubuntu install the verified file under /usr/local/share/ca-certificates/ and run sudo update-ca-certificates.</p>
+<p>On iOS and Android use the verified certificate supplied by your administrator. Enable trust for the installed root and reopen the HTTPS portal. Never trust an intermediate as a root.</p></details>
 <h2>01　先确认来源</h2>
-<p>请向管理员当面或通过已验证的渠道取得指纹。下载后与独立获取的指纹逐位比对，忽略大小写和冒号。不一致时停止安装。首次访问若遇到证书警告，请管理员离线分发根证书，不要跳过警告。</p>
+<p>请向管理员当面或通过已验证的渠道取得指纹。下载后与独立获取的指纹逐位比对，忽略大小写和冒号。不一致时停止安装。首次访问若遇到证书警告，可使用管理员核验的离线文件，或从 HTTP 首次安装入口下载 DER 并独立核验整个文件。不要跳过警告。</p>
 <h2>02　选择设备并安装</h2>
 <details open><summary>Windows · Edge / Chrome</summary>
 <p>下载 DER，在下载目录打开 PowerShell，核对以下输出。</p><pre>Get-FileHash .\\root.cer -Algorithm SHA256</pre>

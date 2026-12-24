@@ -1,22 +1,66 @@
 # TrustForge operations manual
 
+## v0.1.2 统一应用门户 · Application portal
+
+新装和升级均使用下节的 Linux 包。此次沿用 v0.1.2 标签，旧包缺少 deploy/bare-metal/portal/setup.py，请同时重新下载归档和校验文件。安装完成后使用内网 DNS、Keycloak、step-ca 和本地静态资源，不访问外网。域名示例按实际主域名替换。
+
+| 入口 | 用途 |
+| --- | --- |
+| https://portal.trustforge.internal/ | 登录、切换语言、我的应用和个人中心 |
+| https://id.trustforge.internal/ | 仅根路径跳转至门户，OIDC 协议端点继续使用原地址 |
+| https://id.trustforge.internal/admin/ | 保留原生管理与应急入口，按现场管理网策略限制访问 |
+| https://api.trustforge.internal/ | 管理员授权、证书和 DNS 管理 |
+| http://ca.trustforge.internal/ | 新设备仅下载 DER 根证书，先独立核对指纹 |
+| https://ca.trustforge.internal/ | 公开证书与安装指南 |
+
+### 登录、个人中心和应用授权
+
+1. 新设备先按下方 HTTP 流程建立信任。打开门户，界面首次跟随浏览器语言，右上角可切换简体中文或 English。点击单点登录，使用 trustforge-dev 用户，例如 venti。不要使用 master 管理员登录应用。
+2. 个人中心展示用户名、邮箱。账户资料和登录设备由本地 Keycloak 账户中心提供，修改密码使用 Keycloak 的 UPDATE_PASSWORD 流程。退出时完成身份服务的确认。共享电脑还需逐个退出有独立会话的应用。
+3. 管理员在「统一身份管理」中为用户组分配应用，再将用户加入组。用户点击「刷新权限」重新获取授权。应用侧仍需按 IDENTITY.md 完成接入，并校验每次访问。撤权后及时结束已有应用会话。
+4. 所有登录用户可见证书中心。有 PlatformAdmin、CertificateOperator 或 Auditor 的用户可见管理后台，入口自动发起 SSO。tf-access-nextcloud、tf-access-stalwart、tf-access-technitium 分别显示 Nextcloud、邮箱账户页、Technitium DNS。门户仅负责导航，不安装这些业务服务。无应用权限时不会展示对应卡片。
+
+**English quick start** — Verify the DER root certificate against a SHA-256 fingerprint from your administrator using a separate trusted channel. Open the portal, choose English and sign in with your organization account. My applications shows your assigned services. Select Refresh access after a group change. My account links to profile settings, password change and device activity. Sign out of individual applications on shared devices.
+
+### 运维验收
+
+一体机按 API 的 A 记录创建 portal，同名冲突时停止。使用独立的 tf-portal 公共客户端、精确 HTTPS 回调和 PKCE S256。授权码通过 URL 片段返回，令牌不写入浏览器存储。登录主题只应用到 trustforge-dev。站点 nginx-portal 与 nginx-ca 分开托管，检查「证书健康检查」和「自动续期」。升级前保留管理员会话并备份 Keycloak、DNS、Nginx 及平台数据，核对本地管理员与操作员凭据文件仍有效。
+
+```bash
+getent ahostsv4 portal.trustforge.internal
+curl -fsSI https://portal.trustforge.internal/
+curl -fsSI https://id.trustforge.internal/
+curl -fsS https://id.trustforge.internal/realms/trustforge-dev/.well-known/openid-configuration >/dev/null
+curl -fsS http://ca.trustforge.internal/root.cer | sha256sum
+sudo sha256sum /var/www/trustforge-ca/root.cer
+```
+
+检查门户返回 200、登录首页返回 302 且 Location 指向门户、发现端点可读。使用两个不同权限的账号验证应用列表、语言切换和退出。若已有自定义登录站点，请核对精确的根路径跳转，保留 /realms/、/resources/ 和 /admin/ 代理。脚本输出 /root/trustforge-portal.* 下的 Nginx 备份路径；恢复跳转时将其中 oidc 还原至 /etc/nginx/sites-available/trustforge-oidc.conf，运行 sudo nginx -t 后再重载。若登录主题异常，在 master 管理端将 trustforge-dev 的 Login theme 切回原主题。该操作不删除用户或授权。
+
 ## v0.1.2 内网 CA 管理中心与证书门户
 
 全新 Ubuntu 26.04 一体机在解压目录执行 `sudo bash deploy/bare-metal/install.sh --all-in-one --yes`。输入主域名后自动建立 ca 子域名，支持 `--ca-domain`。下例使用 trustforge.internal。门户与管理平台使用不同站点，门户不需要账号和外网资源。防火墙只允许可信内网访问，签发仍使用原有 9000 端口。外部 CA 和仅 API 安装不自动启用本机门户。
 
 ### 现有服务器离线升级
 
-适用已安装 90 天续期修复的 v0.1.1 一体机。先备份系统，确认本机 Keycloak、平台操作员凭据、SSH 部署助手、step-ca、DNS 及 API 可用，没有运行中的证书任务。将 Linux 包与同版校验文件复制到主机家目录，在维护窗口执行。API 和 DNS 会短暂重启，需重新登录。
+适用已安装 90 天续期修复的 v0.1.1 及原版 v0.1.2 一体机。先备份系统，确认本机 Keycloak、平台操作员凭据、SSH 部署助手、step-ca、DNS 及 API 可用，没有运行中的证书任务。将 Linux 包与同版校验文件复制到主机家目录，在维护窗口执行。API 和 DNS 会短暂重启，需重新登录。
 
 ```bash
 cd ~
 sha256sum -c trustforge-0.1.2-linux.tar.gz.sha256 &&
-tar -xzf trustforge-0.1.2-linux.tar.gz &&
-cd trustforge-0.1.2-linux &&
+update=$(mktemp -d "$HOME/trustforge-update.XXXXXXXX") &&
+tar -xzf trustforge-0.1.2-linux.tar.gz -C "$update" &&
+cd "$update/trustforge-0.1.2-linux" &&
 sudo bash deploy/upgrade-ca.sh
 ```
 
-升级包含健康检查和 HTTP 跳转更新，保留原 CA、账户和业务证书。新建 nginx-ca 托管服务，使用 DNS-01 申请，默认提前 30 天续期。该提前量仅适用于签发寿命超过 30 天的策略。若后台已更新但门户步骤失败，修复报错后执行 `sudo bash /opt/trustforge/deploy/bare-metal/setup-nginx-tls.sh --portal-only`，无需重装。此命令也用于更新签发策略快照和公开证书，已托管的站点证书会保留。若证书已过期，到证书健康检查中修复 nginx-ca。
+升级包含统一应用门户、中英文登录主题、健康检查和 HTTP 首次安装入口，保留原 CA、账户和业务证书。新建 nginx-ca 托管服务，使用 DNS-01 申请，默认提前 30 天续期。该提前量仅适用于签发寿命超过 30 天的策略。若后台已更新但门户步骤失败，修复报错后执行 `sudo bash /opt/trustforge/deploy/bare-metal/setup-nginx-tls.sh --portal-only --applications`，无需重装。此命令也用于更新签发策略快照和公开证书，已托管的站点证书会保留。若证书已过期，到证书健康检查中修复 nginx-ca。
+
+### 新设备首次安装（HTTP 入口补丁）
+
+只想为原版 v0.1.2 开启 HTTP 下载时，使用新包单独执行 `sudo bash deploy/bare-metal/enable-ca-http.sh`。若使用旧版 --portal-only 重建站点，需要重新应用补丁。新版一体化脚本自动配置。仅对可信内网开放 80 端口。管理后台和登录站点仍强制 HTTPS。
+
+管理员在主机上运行 `sudo sha256sum /var/www/trustforge-ca/root.cer`，通过独立可信渠道分发指纹和校验步骤。新电脑打开 `http://ca.trustforge.internal/`，只保存 root.cer。HTTP 页面和文件都可能被替换，不能信任同页指纹或执行同页命令。在 Windows 下载目录用 `Get-FileHash .\root.cer -Algorithm SHA256` 核对完整文件；Linux 用 `sha256sum root.cer`，macOS 用 `shasum -a 256 root.cer`。逐位核对后再导入。Linux 可用 `openssl x509 -inform DER -in root.cer -out root.crt` 转换格式。浏览器若强制 HTTPS 或阻止下载，改用管理员离线分发，不关闭安全策略。
 
 ### 分发与验收
 

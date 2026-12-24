@@ -14,6 +14,7 @@ STEP_PATH=/etc/step-ca
 API_URL="http://127.0.0.1:5000"
 PORTAL=0
 PORTAL_ONLY=0
+APPLICATIONS=0
 API_DOMAIN=""
 OIDC_DOMAIN=""
 TARGET_HOST="127.0.0.1"
@@ -34,6 +35,7 @@ Options:
   --api-domain FQDN            HTTPS domain for TrustForge API (e.g. api.trustforge.internal)
   --oidc-domain FQDN           Optional HTTPS domain for local Keycloak (proxies to 127.0.0.1:8280)
   --portal                     Add the local CA download site
+  --applications               Provision the local bilingual SSO portal after HTTPS setup
   --portal-only                Install/update only the local CA site without apt
   --ssh-secret PATH            SSH credential JSON path (default: /etc/trustforge/secrets/ssh-local.json)
   --renewal-lead-time SPAN     .NET TimeSpan strictly less than CA cert lifetime (default: 30.00:00:00)
@@ -44,6 +46,7 @@ EOF
 
 while [[ $# -gt 0 ]]; do
     case $1 in
+        --applications) APPLICATIONS=1; shift ;;
         --portal) PORTAL=1; shift ;;
         --portal-only) PORTAL=1; PORTAL_ONLY=1; PACKAGES_INSTALLED=1; shift ;;
         --api-domain) API_DOMAIN=${2:?--api-domain needs a domain}; shift 2 ;;
@@ -201,22 +204,22 @@ register_and_issue() {
 
     local service_id
     service_id=""
-    if [[ $name == ca ]]; then
+    if [[ $name == ca || $name == portal ]]; then
         service_id=$(curl -fsS "${API_URL}/api/v1/console" -H "Authorization: Bearer $access_token" |
             python3 -c '
 import json,sys,uuid
-rows = [s for s in json.load(sys.stdin)["inventory"]["services"] if s["name"] == "nginx-ca"]
+rows = [s for s in json.load(sys.stdin)["inventory"]["services"] if s["name"] == "nginx-"+sys.argv[3]]
 if rows:
     s, = rows
     if (s["sans"] != [sys.argv[1]] or s["host"] != "127.0.0.1" or s["chainPath"] != sys.argv[2]
-            or s["healthCheckId"] != "nginx-health-ca" or s["reloadActionId"] != "nginx-reload"):
-        sys.exit("nginx-ca conflicts with an existing service")
+            or s["healthCheckId"] != "nginx-health-"+sys.argv[3] or s["reloadActionId"] != "nginx-reload"):
+        sys.exit("nginx service conflicts with an existing service")
     print(uuid.UUID(s["id"]))
-' "$domain" "$chain_path")
+' "$domain" "$chain_path" "$name")
         if [[ -n $service_id && -s /etc/trustforge/services/${service_id//-/}.json &&
-              -L /etc/nginx/trustforge/ca/current &&
-              $(readlink -f /etc/nginx/trustforge/ca/current) != /etc/nginx/trustforge/ca/bootstrap ]]; then
-            tf_ok "existing managed nginx-ca preserved"
+              -L /etc/nginx/trustforge/$name/current &&
+              $(readlink -f "/etc/nginx/trustforge/$name/current") != /etc/nginx/trustforge/"$name"/bootstrap ]]; then
+            tf_ok "existing managed nginx-$name preserved"
             return
         fi
     fi
@@ -294,6 +297,73 @@ EOF
     tf_ok "issued and deployed certificate for https://${domain} (auto-renewal enabled, leadTime=${RENEWAL_LEAD_TIME})"
 }
 
+setup_applications() {
+    local fingerprint=$1 api login ca host token backup site oidc
+    site=/etc/nginx/sites-available/trustforge-portal.conf
+    oidc=/etc/nginx/sites-available/trustforge-oidc.conf
+    [[ ! -L $site && ! -L $oidc && ! -L /var/www/trustforge-portal &&
+       $oidc -ef /etc/nginx/sites-enabled/trustforge-oidc.conf ]] || tf_die "请检查 Nginx 站点路径"
+    if [[ -e $site ]] && ! grep -Fq '# TrustForge application portal' "$site"; then
+        tf_die "existing custom portal site"
+    fi
+    api=$(awk '$1=="server_name"{sub(/;$/,"",$2); print $2; exit}' /etc/nginx/sites-enabled/trustforge-api.conf)
+    login=$(awk '$1=="server_name"{sub(/;$/,"",$2); print $2; exit}' "$oidc")
+    ca=$(awk '$1=="server_name"{sub(/;$/,"",$2); print $2; exit}' /etc/nginx/sites-enabled/trustforge-ca.conf)
+    install -d -m 0755 /var/www/trustforge-portal
+    host=$(python3 -B "$SCRIPT_DIR/portal/setup.py" "$api" "$ca" "$login")
+    [[ $host =~ ^portal\.[a-z0-9.-]+$ ]] || tf_die "invalid portal domain"
+    mint_bootstrap_cert portal "$host"
+    register_health_action nginx-health-portal "$host"
+    backup=$(mktemp -d /root/trustforge-portal.XXXXXXXX)
+    cp -p "$oidc" "$backup/oidc"
+    if [[ -f $site ]]; then cp -p "$site" "$backup/portal"; fi
+    tf_log "Nginx backup $backup"
+    cat >"$site" <<EOF
+# TrustForge application portal
+server {
+    listen 80;
+    listen [::]:80;
+    server_name $host;
+    return 308 https://$host\$request_uri;
+}
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name $host;
+    ssl_certificate /etc/nginx/trustforge/portal/current/chain.pem;
+    ssl_certificate_key /etc/nginx/trustforge/portal/current/private-key.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    root /var/www/trustforge-portal;
+    add_header Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' https://$login; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" always;
+    add_header Referrer-Policy no-referrer always;
+    add_header Cache-Control no-store always;
+    add_header X-Content-Type-Options nosniff always;
+    location = / { try_files /index.html =404; }
+    location ~ ^/(portal[.](js|css)|config[.]json)$ { try_files \$uri =404; }
+    location / { return 404; }
+}
+EOF
+    ln -sfn "$site" /etc/nginx/sites-enabled/trustforge-portal.conf
+    if ! nginx -t || ! systemctl reload nginx; then
+        if [[ -f $backup/portal ]]; then cp -p "$backup/portal" "$site"
+        else unlink /etc/nginx/sites-enabled/trustforge-portal.conf; fi
+        tf_die "portal nginx configuration failed"
+    fi
+    token=$(get_oidc_token)
+    register_and_issue portal "$host" nginx-health-portal "$token" "$fingerprint"
+    curl --noproxy '*' -fsS --max-time 10 --cacert "$SECRETS_DIR/root_ca.crt" "https://$host/" |
+        cmp - /var/www/trustforge-portal/index.html
+    if ! grep -Fq "location = / { return 302 https://$host/; }" "$oidc"; then
+        grep -Eq '^[[:space:]]*location / \{' "$oidc" || tf_die "请检查登录站点配置"
+        sed -i "/^[[:space:]]*location \/ {/i\    location = / { return 302 https://$host/; }" "$oidc"
+        if ! nginx -t || ! systemctl reload nginx; then
+            cp -p "$backup/oidc" "$oidc"
+            tf_die "login redirect failed"
+        fi
+    fi
+    tf_ok "应用门户 https://$host/"
+}
+
 main() {
     tf_require_root
     tf_require_ubuntu_2604
@@ -318,6 +388,7 @@ main() {
         mint_bootstrap_cert ca "$ca_domain"
         register_health_action nginx-health-ca "$ca_domain"
         write_ca_site "$ca_domain"
+        bash "$SCRIPT_DIR/enable-ca-http.sh" --prepare
     fi
     if [[ $PORTAL_ONLY == 0 ]]; then
     mint_bootstrap_cert "api" "$API_DOMAIN"
@@ -359,6 +430,7 @@ main() {
             "https://$ca_domain/root.cer" | cmp - /var/www/trustforge-ca/root.cer
         tf_ok "CA portal https://$ca_domain/"
     fi
+    if [[ $APPLICATIONS == 1 ]]; then setup_applications "$fingerprint"; fi
 }
 
 main

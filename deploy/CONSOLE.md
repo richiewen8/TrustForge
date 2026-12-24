@@ -1,5 +1,9 @@
 # TrustForge 中文管理后台
 
+## v0.1.2 统一应用门户
+
+用户打开 `https://portal.trustforge.internal/`，在右上角切换中文或 English。进入「统一身份管理」修改用户组和应用权限后，在门户点击「刷新权限」。个人中心提供资料、修改密码和登录设备入口。证书中心对所有用户开放。管理后台仍使用原平台角色。首次安装入口 `http://ca.trustforge.internal/` 仅分发 root.cer，完整文件哈希需向管理员独立核实。原版 v0.1.2 也可运行此次重建包的 `sudo bash deploy/upgrade-ca.sh`。
+
 ## v0.1.2 CA 管理中心
 
 进入「证书服务 → CA 管理中心」，刷新检查 step-ca、ACME 目录、CRL 下载和门户根证书比对。证书读取权限即可查看。选择「打开证书门户」查看各系统安装步骤。通过「自动续期」调整 nginx-ca 提前量，通过「证书健康检查」检查和修复站点证书。管理中心不提供私钥导出。已有 90 天续期的 v0.1.1 一体机使用新包中的 `sudo bash deploy/upgrade-ca.sh`，无需重复执行旧版补丁。

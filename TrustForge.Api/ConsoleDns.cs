@@ -85,5 +85,5 @@ public sealed partial class TechnitiumDnsChallengeProvider
     private bool Protected(string owner, string zone) =>
         owner.StartsWith("_acme-challenge.", StringComparison.OrdinalIgnoreCase) ||
         (zone.Equals(_options.AllowedZones.FirstOrDefault(), StringComparison.OrdinalIgnoreCase) &&
-         new[] { "api.", "ca.", "id." }.Any(prefix => owner.Equals(prefix + zone, StringComparison.OrdinalIgnoreCase)));
+         new[] { "api.", "ca.", "id.", "portal." }.Any(prefix => owner.Equals(prefix + zone, StringComparison.OrdinalIgnoreCase)));
 }

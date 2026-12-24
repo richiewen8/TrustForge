@@ -31,6 +31,9 @@ def test(api):
     template = Path('TrustForge.Api/keycloak/trustforge-web.json')
     args = ('trustforge.internal','api.trustforge.internal','/apps/user_oidc/code',template)
     apps = api.provision(*args)
+    portal=runpy.run_path('deploy/bare-metal/portal/setup.py')
+    for _ in range(2):
+        apps['portal']=portal['configure'](api,'portal.trustforge.internal')
     # Recreate the original realm state, then repair it without recreating clients.
     for app in kc['APPS']:
         prefix='authentication/flows/'
@@ -50,9 +53,9 @@ def test(api):
             api.call(endpoint+'/default-client-scopes/'+scope['id'],method='DELETE')
     api.repair_nextcloud()
     api.call(endpoint, {'redirectUris':nc['redirectUris'][:1],'webOrigins':[origin]}, method='PUT')
-    assert api.provision(*args)==apps
+    assert api.provision(*args)=={k:v for k,v in apps.items() if k!="portal"}
     assert api.call(endpoint)['webOrigins']==[origin]
-    assert apps == api.provision(*args)
+    assert {k:v for k,v in apps.items() if k!="portal"} == api.provision(*args)
     print('Provisioning and repeat run OK')
     groups = service.call('groups?search=tf-&briefRepresentation=false&max=501')
     assert len(groups)==4 and all(g['path']=='/'+g['name'] and
@@ -61,16 +64,19 @@ def test(api):
     jar = CookieJar(DefaultCookiePolicy(secure_protocols=('http','https')))
     op = request.build_opener(kc['NoRedirect'](),request.HTTPCookieProcessor(jar),request.ProxyHandler({}))
     issuer = url+'/realms/'+realm+'/protocol/openid-connect/'
-    def login(app, first=False, deny=False, callback=0):
+    def login(app, first=False, deny=False, callback=0, locale='en'):
         client = apps[app]
         verifier = secrets.token_urlsafe(40)
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('=')
         params = dict(client_id=client['clientId'],redirect_uri=client['redirectUris'][callback])
-        fragment = app == 'trustforge'
-        auth = issuer+'auth?'+parse.urlencode(dict(**params,response_type='code',response_mode='fragment' if fragment else 'query',scope='openid' if fragment else 'openid email profile',
-                  code_challenge=challenge,code_challenge_method='S256',state='test'))
+        fragment = app in ('trustforge','portal')
+        auth = issuer+'auth?'+parse.urlencode(dict(**params,response_type='code',response_mode='fragment' if fragment else 'query',scope='openid' if app=='trustforge' else 'openid email profile',
+                  code_challenge=challenge,code_challenge_method='S256',state='test', ui_locales=locale))
         try:
             page = op.open(auth).read().decode()
+            if app=='portal':
+                assert ('登录 TrustForge' if locale=='zh-CN' else 'Sign in to TrustForge') in page, re.findall('<h1.*?</h1>',page,re.S)
+                assert 'trustforge.css' in page
             assert first, (app,'unexpected interactive page',re.findall('<title>(.*?)</title>',page))
             action = html.unescape(re.search(r'<form[^>]*action="([^"]+)"', page)[1])
             assert action.startswith(url+'/')
@@ -94,26 +100,47 @@ def test(api):
         def claims(t):
             return json.loads(base64.urlsafe_b64decode(tokens[t].split('.')[1]+'=='))
         access = claims('access_token')
-        if fragment:
+        if app=='trustforge':
             assert 'PlatformAdmin' in access['role'] and 'trustforge-api' in access['aud'] and access['preferred_username']=='operator'
         if app=='stalwart': assert 'tf-stalwart' in access['aud'] and access['preferred_username']=='operator'
         if app=='technitium': assert claims('id_token')['groups']=='tf-dns-login'
+        if app=='portal':
+            req=request.Request(issuer+'userinfo',headers={'Authorization':'Bearer '+tokens['access_token']})
+            req.add_header('Origin','https://portal.trustforge.internal')
+            response=op.open(req)
+            assert response.headers.get('Access-Control-Allow-Origin')=='https://portal.trustforge.internal'
+            user=json.load(response)
+            assert 'PlatformAdmin' in user['portal_roles'] and user['preferred_username']=='operator', user.keys()
+            assert ('tf-access-nextcloud' in user['portal_roles']) == granted
+            assert 'trustforge-api' not in str(access.get('aud',''))
         if app=='nextcloud':
             user = claims('id_token')
             assert user['sub'] and user['preferred_username']=='operator' and user['email']==env['TF_OIDC_DEV_EMAIL']
         print('SSO OK',app)
+    granted=False
+    login('portal',first=True,locale='zh-CN')
+    jar.clear()
+    login('portal',first=True)
+    jar.clear()
     login('trustforge',first=True)
+    login('portal')
     uid = api.call('users?username=operator')[0]['id']
     for app in kc['APPS']:
         login(app,deny=True)
         gid = api.call('groups?search=tf-'+app)[0]['id']
         path = f'users/{uid}/groups/{gid}'
         service.call(path,method='PUT')
+        if app=='nextcloud':
+            granted=True
+            login('portal')
         login(app)
         if app=='nextcloud': login(app,callback=1)
         jar.clear()
         login(app,first=True,callback=int(app=='nextcloud'))
         service.call(path,method='DELETE')
+        if app=='nextcloud':
+            granted=False
+            login('portal')
         login(app,deny=True)
     gid=service.call('groups',dict(name='tf-test',attributes={'trustforgeManaged':['v1']}))
     path='groups/'+gid+'/role-mappings/realm'
@@ -132,6 +159,10 @@ if __name__=='__main__':
             folder.mkdir(parents=True)
             (folder/'trustforge-dev-realm.json').write_bytes(Path('TrustForge.Api/keycloak/trustforge-dev-realm.json').read_bytes())
             docker('cp',tmp+'/data/.',name+':/opt/keycloak/data')
+        with tempfile.TemporaryDirectory() as tmp:
+            import shutil
+            shutil.copytree('deploy/bare-metal/portal/theme',tmp+'/trustforge/login')
+            docker('cp',tmp+'/trustforge',name+':/opt/keycloak/themes/')
         docker('start',name)
         for i in range(100):
             try:

@@ -347,6 +347,9 @@ check_package_tree() {
         deploy/bare-metal/setup-oidc.sh deploy/bare-metal/setup-acme-dns.sh
         deploy/bare-metal/install-target-helper.sh deploy/bare-metal/setup-nginx-tls.sh
         deploy/bare-metal/keycloak/trustforge-dev-realm.json
+        deploy/bare-metal/portal/setup.py deploy/bare-metal/portal/index.html
+        deploy/bare-metal/portal/portal.css deploy/bare-metal/portal/portal.js
+        deploy/bare-metal/portal/theme/theme.properties deploy/bare-metal/enable-ca-http.sh
         remote-helper/trustforge-certctl remote-helper/README.md
         docs/BAREMETAL.md docs/DEPLOYMENT.md docs/OPERATIONS.md
     )
@@ -1282,7 +1285,7 @@ stage_support_files() {
 
     local f
     for f in install.sh common.sh setup-step-ca.sh setup-oidc.sh setup-acme-dns.sh \
-             install-target-helper.sh setup-nginx-tls.sh ca-portal.py enroll-server.py https-check.py setup-identity.py connect-dns-sso.py stalwart-tls.sh recover-login-tls.sh redirect-console.sh; do
+             install-target-helper.sh setup-nginx-tls.sh ca-portal.py enable-ca-http.sh enroll-server.py https-check.py setup-identity.py connect-dns-sso.py stalwart-tls.sh recover-login-tls.sh redirect-console.sh; do
         if [[ -f $DEPLOY_DIR/$f ]]; then
             install -m 0755 -o root -g root "$DEPLOY_DIR/$f" "$APP_ROOT/deploy/bare-metal/$f"
         fi
@@ -1293,6 +1296,9 @@ stage_support_files() {
         fi
     done
 
+    if [[ -d $DEPLOY_DIR/portal && ! $DEPLOY_DIR/portal -ef $APP_ROOT/deploy/bare-metal/portal ]]; then
+        cp -R "$DEPLOY_DIR/portal" "$APP_ROOT/deploy/bare-metal/"
+    fi
     local realm_src=""
     if [[ -f $DEPLOY_DIR/keycloak/trustforge-dev-realm.json ]]; then
         realm_src=$DEPLOY_DIR/keycloak/trustforge-dev-realm.json
@@ -1382,6 +1388,9 @@ finish_https_setup() {
             --helper-path "$APP_ROOT/remote-helper/trustforge-certctl"
         local -a nginx_args=(--api-domain "$API_DOMAIN")
         [[ $WITH_STEP_CA == 1 ]] && nginx_args+=(--portal)
+        if [[ $WITH_LOCAL_OIDC == 1 && $WITH_STEP_CA == 1 && $WITH_ACME_DNS == 1 ]]; then
+            nginx_args+=(--applications)
+        fi
         [[ $WITH_LOCAL_OIDC -eq 1 ]] && nginx_args+=(--oidc-domain "$OIDC_DOMAIN")
         if [[ $FREE_PORT_53 == 1 ]]; then
             # Complete downloads before using the authoritative-only local DNS for OIDC.
@@ -1409,6 +1418,7 @@ resume_oidc() {
     WITH_LOCAL_OIDC=1
     WITH_SELF_TLS=1
     WITH_STEP_CA=1
+    WITH_ACME_DNS=1
     FREE_PORT_53=1
     export DEBIAN_FRONTEND=noninteractive
 
@@ -1421,7 +1431,7 @@ resume_oidc() {
     [[ ! -e /etc/nginx/sites-available/trustforge-api.conf && ! -e /etc/nginx/sites-available/trustforge-oidc.conf ]] ||
         die "HTTPS setup has already started; refusing to register services twice."
     local scripts=$APP_ROOT/deploy/bare-metal helper
-    for helper in common.sh setup-oidc.sh setup-nginx-tls.sh ca-portal.py; do
+    for helper in common.sh setup-oidc.sh setup-nginx-tls.sh ca-portal.py enable-ca-http.sh; do
         [[ -s $SCRIPT_DIR/$helper ]] || die "missing $helper beside install.sh"
     done
     systemctl is-active --quiet step-ca.service || die "step-ca is not running."
@@ -1439,13 +1449,14 @@ resume_oidc() {
     wait_for "Keycloak realm" 90 curl -fsS --max-time 5 "http://127.0.0.1:8280$discovery" ||
         die "Keycloak did not start; inspect journalctl -u keycloak -n 60 --no-pager"
     ok "Keycloak realm ready"
-    for helper in common.sh setup-oidc.sh setup-nginx-tls.sh ca-portal.py; do
+    for helper in common.sh setup-oidc.sh setup-nginx-tls.sh ca-portal.py enable-ca-http.sh; do
         if [[ ! $SCRIPT_DIR/$helper -ef $scripts/$helper ]]; then
             install -m 0755 -o root -g root "$SCRIPT_DIR/$helper" "$scripts/$helper"
         fi
     done
     # shellcheck source=/dev/null
     . "$scripts/common.sh"
+    if [[ ! $SCRIPT_DIR/portal -ef $scripts/portal ]]; then cp -R "$SCRIPT_DIR/portal" "$scripts/"; fi
     tf_setup_console_users 8280 "$ENV_FILE"
     systemctl restart trustforge
     wait_for "TrustForge API" 40 curl -fsS --max-time 5 http://127.0.0.1:5000/health/ready ||
@@ -1499,6 +1510,9 @@ configure_domains() {
     done
     [[ $API_DOMAIN != "$OIDC_DOMAIN" && $API_DOMAIN != "$CA_DOMAIN" && $CA_DOMAIN != "$OIDC_DOMAIN" ]] ||
         die "API、登录和 CA 域名不能重复"
+    for value in "$API_DOMAIN" "$CA_DOMAIN" "$OIDC_DOMAIN"; do
+        [[ $value != "portal.$SETUP_ZONE" ]] || die "portal.$SETUP_ZONE 已保留给统一应用门户"
+    done
     [[ -n $ADMIN_EMAIL ]] || ADMIN_EMAIL="ops@${SETUP_ZONE}"
     log "内网主域名 $SETUP_ZONE  管理后台 $API_DOMAIN  登录 $OIDC_DOMAIN  证书服务 $CA_DOMAIN"
 }
@@ -1639,6 +1653,9 @@ main() {
     log "TrustForge is running. DNS console 127.0.0.1:$DNS_UI_PORT, API 127.0.0.1:$API_PORT."
     if [[ $WITH_SELF_TLS -eq 1 ]]; then
         log "管理后台 https://${API_DOMAIN}/ （使用本地平台账号登录）"
+        if [[ $WITH_LOCAL_OIDC == 1 && $WITH_STEP_CA == 1 && $WITH_ACME_DNS == 1 ]]; then
+            log "应用门户 https://portal.$SETUP_ZONE/  首次安装根证书 http://$CA_DOMAIN/"
+        fi
     fi
     log "See $APP_ROOT/docs/BAREMETAL.md and $APP_ROOT/docs/OPERATIONS.md for operations and verification."
 }
