@@ -1,8 +1,40 @@
 # TrustForge operations manual
 
-## v0.1.2 统一应用门户 · Application portal
+## v0.1.3 日常 DNS 管理与高级控制台
 
-新装和升级均使用下节的 Linux 包。此次沿用 v0.1.2 标签，旧包缺少 deploy/bare-metal/portal/setup.py，请同时重新下载归档和校验文件。安装完成后使用内网 DNS、Keycloak、step-ca 和本地静态资源，不访问外网。域名示例按实际主域名替换。
+日常在「TrustForge → DNS 管理」创建区域、维护 A、AAAA、CNAME 和 TXT 记录。平台用独立服务令牌访问内置 Technitium。无需给普通用户开通原生控制台，也不需要单独部署第二台 DNS 服务器。
+
+高级控制台供指定运维人员查看原生记录、诊断及检查服务器设置。按需授权，能看到哪些功能由 Technitium 本地权限决定。新安装和离线升级均为主域名自动配置 dns 子域名、Nginx HTTPS、nginx-dns 托管服务和 tf-technitium 单点登录。默认申请 90 天证书并提前 30 天续期。DNS 解析仍用 53，原生管理端口 5380 保持仅回环监听。
+
+| 操作 | 入口 |
+| --- | --- |
+| 日常 DNS 管理 | https://api.trustforge.internal/ |
+| 应用门户 → 高级 DNS 控制台 | https://dns.trustforge.internal/sso/login |
+| 运维人员本地登录或 OpenID Connect | https://dns.trustforge.internal/ |
+| Keycloak 精确回调（不要手动打开） | https://dns.trustforge.internal/sso/callback |
+
+默认允许本机和 API 所在网卡直连的私有 IPv4 网段访问高级控制台。建议独立管理网。可在安装或升级命令前指定管理网段，例如 `sudo env TF_DNS_ADMIN_CIDR=10.0.0.0/24 bash deploy/upgrade-ca.sh`。后续运行沿用已保存的管理网段。不要在外层代理转发该站点，除非已限制真实客户端来源。原有同名 DNS 地址冲突、非托管站点或不同 SSO 映射会停止自动配置；请先核对，不要删除原站点或现有账号。
+
+### 给 venti 授权和验收
+
+1. 平台管理员打开「统一身份管理」，查找 venti，点击「调整组 → 加入 technitium」。无需给用户 PlatformAdmin。若使用自建组，确认该组已授权 Technitium DNS。默认将 Keycloak 的 tf-dns-login 映射至本地 TF-DNS-Readers，给主区域查看权限，不给写入、删除和管理员角色。原来已有的用户或其他组权限仍需独立审计。
+2. 使用无痕窗口打开门户，登录 venti，点击「刷新权限 → 高级 DNS 控制台」。确认无需再输入本地 DNS 密码，能看到主区域，不能修改记录。未授权账号应看不到入口，直接通过 SSO 也应被拒绝。若只需要中文后台，可不加入该组。
+3. 在「证书健康检查」核对 nginx-dns。HTTP 403 先查管理网段；跳转失败检查内网时钟、DNS、根 CA、tf-technitium 回调和密钥。升级前备份 /etc/trustforge、/etc/nginx、Keycloak 与 PostgreSQL，避免同时编辑 DNS 权限。单点登录首次启用时 Technitium 会重载管理服务。
+4. Mailnora 邮诺沿用原 tf-stalwart 客户端、权限和 /account/ 地址。保留既有授权不代表已配置邮箱服务端 OIDC，详见 IDENTITY.md。
+
+```bash
+getent ahostsv4 dns.trustforge.internal
+sudo ss -lntp 'sport = :5380'
+curl -fsS https://dns.trustforge.internal/api/status
+curl -sS -o /dev/null -w '%{http_code}\n' https://dns.trustforge.internal/sso/login
+sudo nginx -t
+```
+
+预期主机解析至 10.0.0.11，5380 只监听本机，状态包含 ssoEnabled=true，登录返回 302。还须用浏览器完成回调验收。只需重新核对组映射和登录跳转时，可执行 `sudo python3 /opt/trustforge/deploy/bare-metal/connect-dns-sso.py TF-DNS-Readers`。
+
+## v0.1.3 统一应用门户 · Application portal
+
+新装和升级均使用下节的 Linux 包。请下载 v0.1.3 归档及匹配的校验文件。安装完成后使用内网 DNS、Keycloak、step-ca 和本地静态资源，不访问外网。域名示例按实际主域名替换。
 
 | 入口 | 用途 |
 | --- | --- |
@@ -18,7 +50,7 @@
 1. 新设备先按下方 HTTP 流程建立信任。打开门户，界面首次跟随浏览器语言，右上角可切换简体中文或 English。点击单点登录，使用 trustforge-dev 用户，例如 venti。不要使用 master 管理员登录应用。
 2. 个人中心展示用户名、邮箱。账户资料和登录设备由本地 Keycloak 账户中心提供，修改密码使用 Keycloak 的 UPDATE_PASSWORD 流程。退出时完成身份服务的确认。共享电脑还需逐个退出有独立会话的应用。
 3. 管理员在「统一身份管理」中为用户组分配应用，再将用户加入组。用户点击「刷新权限」重新获取授权。应用侧仍需按 IDENTITY.md 完成接入，并校验每次访问。撤权后及时结束已有应用会话。
-4. 所有登录用户可见证书中心。有 PlatformAdmin、CertificateOperator 或 Auditor 的用户可见管理后台，入口自动发起 SSO。tf-access-nextcloud、tf-access-stalwart、tf-access-technitium 分别显示 Nextcloud、邮箱账户页、Technitium DNS。门户仅负责导航，不安装这些业务服务。无应用权限时不会展示对应卡片。
+4. 所有登录用户可见证书中心。有 PlatformAdmin、CertificateOperator 或 Auditor 的用户可见管理后台，入口自动发起 SSO。tf-access-nextcloud、tf-access-stalwart、tf-access-technitium 分别显示 Nextcloud、Mailnora 邮诺（`https://mail.trustforge.internal/account/`）、Technitium DNS。Mailnora 沿用 tf-stalwart 客户端和用户组。高级 DNS 入口由一体化安装器自动配置。门户仅负责导航，不安装这些业务服务。无应用权限时不会展示对应卡片。
 
 **English quick start** — Verify the DER root certificate against a SHA-256 fingerprint from your administrator using a separate trusted channel. Open the portal, choose English and sign in with your organization account. My applications shows your assigned services. Select Refresh access after a group change. My account links to profile settings, password change and device activity. Sign out of individual applications on shared devices.
 
@@ -37,24 +69,24 @@ sudo sha256sum /var/www/trustforge-ca/root.cer
 
 检查门户返回 200、登录首页返回 302 且 Location 指向门户、发现端点可读。使用两个不同权限的账号验证应用列表、语言切换和退出。若已有自定义登录站点，请核对精确的根路径跳转，保留 /realms/、/resources/ 和 /admin/ 代理。脚本输出 /root/trustforge-portal.* 下的 Nginx 备份路径；恢复跳转时将其中 oidc 还原至 /etc/nginx/sites-available/trustforge-oidc.conf，运行 sudo nginx -t 后再重载。若登录主题异常，在 master 管理端将 trustforge-dev 的 Login theme 切回原主题。该操作不删除用户或授权。
 
-## v0.1.2 内网 CA 管理中心与证书门户
+## v0.1.3 内网 CA 管理中心与证书门户
 
 全新 Ubuntu 26.04 一体机在解压目录执行 `sudo bash deploy/bare-metal/install.sh --all-in-one --yes`。输入主域名后自动建立 ca 子域名，支持 `--ca-domain`。下例使用 trustforge.internal。门户与管理平台使用不同站点，门户不需要账号和外网资源。防火墙只允许可信内网访问，签发仍使用原有 9000 端口。外部 CA 和仅 API 安装不自动启用本机门户。
 
 ### 现有服务器离线升级
 
-适用已安装 90 天续期修复的 v0.1.1 及原版 v0.1.2 一体机。先备份系统，确认本机 Keycloak、平台操作员凭据、SSH 部署助手、step-ca、DNS 及 API 可用，没有运行中的证书任务。将 Linux 包与同版校验文件复制到主机家目录，在维护窗口执行。API 和 DNS 会短暂重启，需重新登录。
+适用已安装 90 天续期修复的 v0.1.1 及 v0.1.2 本地一体机。先备份系统，确认本机 Keycloak、平台操作员凭据、SSH 部署助手、step-ca、DNS 及 API 可用，没有运行中的证书任务。将 Linux 包与同版校验文件复制到主机家目录，在维护窗口执行。API 和 DNS 会短暂重启，需重新登录。
 
 ```bash
 cd ~
-sha256sum -c trustforge-0.1.2-linux.tar.gz.sha256 &&
+sha256sum -c trustforge-0.1.3-linux.tar.gz.sha256 &&
 update=$(mktemp -d "$HOME/trustforge-update.XXXXXXXX") &&
-tar -xzf trustforge-0.1.2-linux.tar.gz -C "$update" &&
-cd "$update/trustforge-0.1.2-linux" &&
+tar -xzf trustforge-0.1.3-linux.tar.gz -C "$update" &&
+cd "$update/trustforge-0.1.3-linux" &&
 sudo bash deploy/upgrade-ca.sh
 ```
 
-升级包含统一应用门户、中英文登录主题、健康检查和 HTTP 首次安装入口，保留原 CA、账户和业务证书。新建 nginx-ca 托管服务，使用 DNS-01 申请，默认提前 30 天续期。该提前量仅适用于签发寿命超过 30 天的策略。若后台已更新但门户步骤失败，修复报错后执行 `sudo bash /opt/trustforge/deploy/bare-metal/setup-nginx-tls.sh --portal-only --applications`，无需重装。此命令也用于更新签发策略快照和公开证书，已托管的站点证书会保留。若证书已过期，到证书健康检查中修复 nginx-ca。
+升级包含高级 DNS 控制台、统一应用门户、中英文登录主题、健康检查和 HTTP 首次安装入口，保留原 CA、账户和业务证书。新建 nginx-ca 托管服务，使用 DNS-01 申请，默认提前 30 天续期。该提前量仅适用于签发寿命超过 30 天的策略。若后台已更新但门户步骤失败，修复报错后执行 `sudo bash /opt/trustforge/deploy/bare-metal/setup-nginx-tls.sh --portal-only --applications`，无需重装。此命令也用于更新签发策略快照和公开证书，已托管的站点证书会保留。若证书已过期，到证书健康检查中修复 nginx-ca。
 
 ### 新设备首次安装（HTTP 入口补丁）
 
@@ -100,7 +132,9 @@ sudo bash deploy/bare-metal/recover-login-tls.sh recover
 
 等待约三分钟，确认两个任务均为 Succeeded，两个 HTTPS 检查都返回 HTTP 200。若出现其他失败原因，先检查最新任务及 journalctl -u trustforge 日志。子服务器连接失败需要另行恢复网络和 SSH，再从后台重新申请。
 
-## Stalwart 邮件证书下发（10.0.0.15）
+## 旧版 Stalwart 邮件证书下发（10.0.0.15）
+
+以下旧版助手针对原服务名。Mailnora 使用 mailnora.service，请勿直接套用旧版部署命令。
 
 适用 Ubuntu 裸机、单个运行中的 stalwart.service 或 stalwart-mail.service、独立非 root 用户及同名专用组、支持文件证书的版本。示例假定 IMAPS 在 127.0.0.1:993 可达。也可用 Stalwart 自己监听的 465 或 443。不要用反代端口或 STARTTLS 端口作为助手的检查端口。保留原证书配置和管理会话。此方法使用手动登记，无需安装 Nginx。
 

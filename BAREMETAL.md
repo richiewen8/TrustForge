@@ -62,9 +62,10 @@ stage of this repository's own `Dockerfile`, copies `/out/publish` out of it, an
 `deploy/release/make-package.sh`. The package and the container image are therefore one build, not two
 builds that were compared afterwards. Nothing is compiled on your host in this mode.
 
-Use the v0.1.2 archive and matching checksum for Ubuntu 26.04. The all-in-one installer also
+Use the v0.1.3 archive and matching checksum for Ubuntu 26.04. The all-in-one installer also
 sets up a public certificate download site on the configured CA hostname (HTTPS 443).
-Existing v0.1.1 installations with 90-day renewal can run `sudo bash deploy/upgrade-ca.sh`
+The native DNS site uses dns.<zone> with HTTPS and Keycloak. Set TF_DNS_ADMIN_CIDR to restrict the management subnet.
+Existing v0.1.2 and v0.1.1 installations with 90-day renewal can run `sudo bash deploy/upgrade-ca.sh`
 from the unpacked package. See OPERATIONS.md for bootstrap trust and recovery.
 
 ```sh

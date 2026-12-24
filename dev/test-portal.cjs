@@ -28,6 +28,9 @@ assert.equal(get('profile').textContent,'个人中心');
 get('lang').onclick();
 assert.equal(get('profile').textContent,'My account');
 assert.deepEqual(tiles(['tf-access-stalwart','tf-access-technitium','Auditor']),
- ['https://mail.lan.test/account/','https://dns.lan.test/','https://admin.lan.test/#sso=portal','https://ca.lan.test/']);
+ ['https://mail.lan.test/account/','https://dns.lan.test/sso/login','https://admin.lan.test/#sso=portal','https://ca.lan.test/']);
+assert.equal(get('grid').children[0].children[1],'Mailnora');
+get('lang').onclick();
+assert.equal(get('grid').children[0].children[1],'Mailnora 邮诺');
 assert.deepEqual(tiles(['unknown']),['https://ca.lan.test/']);
 console.log('Portal visibility and language tests passed');

@@ -184,7 +184,8 @@ function certStatus(c){
  if(!Number.isFinite(t))return ['未知',''];
  return t<=0?['已过期','bad']:t<=30*86400000?['30 天内到期','warn']:['有效','good'];
 }
-const applications={'trustforge-web':'TrustForge · 审计员',nextcloud:'Nextcloud',stalwart:'Stalwart 邮箱',technitium:'Technitium DNS'};
+const teamName=t=>t.name==='stalwart'?'Mailnora 邮诺（stalwart）':t.name;
+const applications={'trustforge-web':'TrustForge · 审计员',nextcloud:'Nextcloud',stalwart:'Mailnora 邮诺',technitium:'Technitium DNS'};
 const delivery={Delivered:'已投递',Pending:'待投递',Failed:'投递失败'};
 const abnormal=r=>!!r&&(r.error||r.issues.length||r.live.some(x=>x.issues.length));
 function healthPanel(actions,search){
@@ -329,12 +330,12 @@ function render(){
   actions.innerHTML=(users.managed?btn('team','＋ 新增用户组'):'')+btn('newuser','＋ 新增用户','','primary');
   html+='<p>身份服务　'+esc(users.issuer)+'　'+tag(users.sso?'已配置单点登录入口':'密码登录')+'</p>';
   if(users.managed){
-   html+=table('用户组与应用授权','用户组|允许登录的应用|操作',users.teams.map(t=>row(esc(t.name),
+   html+=table('用户组与应用授权','用户组|允许登录的应用|操作',users.teams.map(t=>row(esc(teamName(t)),
     t.apps.map(k=>tag(applications[k],'good')).join(' ')||'未授权',btn('appgrant','调整授权',t.id))));
    html+='<p>同一用户可加入多个组，权限合并生效。应用还需完成各自的 OIDC 配置。移除授权后，已登录的应用会话可能继续有效。</p>';
   }else html+='<div class="notice">尚未初始化应用授权，请按操作文档运行 setup-identity.py。</div>';
   html+=table('Keycloak 用户','用户名|状态|用户组|直接分配的平台角色|操作',users.rows.map(u=>row(esc(u.username),tag(u.enabled?'已启用':'已停用',u.enabled?'good':''),
-   users.teams.filter(t=>u.groups.includes(t.id)).map(t=>tag(t.name)).join(' ')||'—',u.roles.map(r=>tag(roles[r])).join(' ')||'未分配',
+   users.teams.filter(t=>u.groups.includes(t.id)).map(t=>tag(teamName(t))).join(' ')||'—',u.roles.map(r=>tag(roles[r])).join(' ')||'未分配',
    u.id===model.subject?'当前账号':(users.teams.length?btn('member','调整组',u.id):'')+btn('grant','调整角色',u.id)+btn('toggle',u.enabled?'停用':'启用',u.id))),'<form id="lookup"><input name="q" placeholder="搜索用户" value="'+esc(query)+'"><button>查询</button></form>')+
    '<div class="end">'+(offset?btn('prev','上一页'):'')+(users.more?btn('next','下一页'):'')+'</div>';
   html+='<p>平台管理员可管理全部功能。证书操作员可管理服务器、签发和续期。审计员可查看服务、任务并下载公开证书。角色变更在访问令牌更新后生效。</p>';
@@ -521,7 +522,7 @@ async function act(a,id){
   await api('admin/groups','POST',d);return '用户组已创建，尚未授权';
  });
  if(a==='member'){
-  const choices=Object.fromEntries(users.teams.map(t=>[t.id,(u.groups.includes(t.id)?'移出':'加入')+' · '+t.name+'（'+(t.apps.map(k=>applications[k]).join('、')||'暂无应用')+'）']));
+  const choices=Object.fromEntries(users.teams.map(t=>[t.id,(u.groups.includes(t.id)?'移出':'加入')+' · '+teamName(t)+'（'+(t.apps.map(k=>applications[k]).join('、')||'暂无应用')+'）']));
   return modal('调整用户组 · '+u.username,select('groupId','组成员操作',choices,'')+'<p>移出时会注销该用户的 Keycloak 会话。</p>','确认',async d=>{
    await api('admin/users/'+id+'/membership','PUT',{groupId:d.groupId,grant:!u.groups.includes(d.groupId)});return '用户组已更新';
   });
@@ -529,7 +530,7 @@ async function act(a,id){
  if(a==='appgrant'){
   const t=users.teams.find(t=>t.id===id);
   const choices=Object.fromEntries(Object.entries(applications).map(([k,v])=>[k,(t.apps.includes(k)?'撤销':'允许')+' · '+v]));
-  return modal('应用授权 · '+t.name,select('app','应用登录权限',choices,'')+'<p>变更影响组内所有成员。授权邮箱前请核对成员与邮箱归属。撤销后请检查其他组和已有会话。</p>','确认',async d=>{
+  return modal('应用授权 · '+teamName(t),select('app','应用登录权限',choices,'')+'<p>变更影响组内所有成员。授权邮箱前请核对成员与邮箱归属。撤销后请检查其他组和已有会话。</p>','确认',async d=>{
    await api('admin/groups/'+id+'/access','PUT',{app:d.app,grant:!t.apps.includes(d.app)});return '组授权已更新';
   });
  }

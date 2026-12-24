@@ -37,7 +37,7 @@ python3 -c 'import sys,json; print(json.load(sys.stdin)["issuer"])'
 |---|---|---|
 | trustforge | trustforge-web | Auditor，可读平台清单、下载公开证书 |
 | nextcloud | tf-nextcloud | 网盘网页登录 |
-| stalwart | tf-stalwart | 邮箱 WebUI，沿用邮箱本地权限 |
+| stalwart | tf-stalwart | Mailnora 邮诺 WebUI，沿用邮箱本地权限 |
 | technitium | tf-technitium | 原生 DNS 控制台，权限由本地映射组限制 |
 
 平台直接角色单独在「调整角色」管理。PlatformAdmin 可以管理用户、组与应用，CertificateOperator 可管理证书和服务器。两者均不会默认授予其他应用访问权。应用授权限制新登录，应用仍须按下文完成首次接入。撤销组权限后检查其他授权路径。紧急撤权还应停用账号并注销 Keycloak 和相关应用的会话，处理应用密码、API 密钥及已签发令牌。
@@ -77,7 +77,7 @@ sudo python3 -c 'import json; print(json.load(open("/etc/trustforge/secrets/iden
 sudo python3 setup-identity.py --repair-login nextcloud
 ```
 
-命令核对客户端托管标记、流程绑定和拒绝未授权用户的条件，仅在需要时把 tf-login-nextcloud-browser 的 topLevel 设为 false。保留父流程、角色、回调、密钥和已有用户。若提示引用冲突，请先检查是否另有客户端或领域直接使用此流程。对已部署的 Stalwart 或 Technitium 可分别指定 stalwart 或 technitium。
+命令核对客户端托管标记、流程绑定和拒绝未授权用户的条件，仅在需要时把 tf-login-nextcloud-browser 的 topLevel 设为 false。保留父流程、角色、回调、密钥和已有用户。若提示引用冲突，请先检查是否另有客户端或领域直接使用此流程。对已部署的 Mailnora 或 Technitium 可分别指定 stalwart 或 technitium。
 
 关闭全部无痕窗口，新开窗口从 Nextcloud 登录页发起，先不要登录其他应用。授权账号应返回 Nextcloud，未授权账号应被拒绝。不要刷新旧表单。仍失败时仅记录新请求的 UTC 时间、主机名、路径和状态码。
 
@@ -95,23 +95,9 @@ sudo python3 setup-identity.py --repair-nextcloud-scopes
 
 ## 4. Technitium DNS 10.0.0.11
 
-先为 dns.trustforge.internal 创建 A 记录和可信证书。为它建立仅限管理网的独立 HTTPS 虚拟主机。保持 5380 只监听回环，覆盖转发头。以下片段放在该站点的 server 块中，按实际管理网修改访问范围。检查 nginx -t 后重载。
+v0.1.3 一体机自动配置 dns.<主域名>、nginx-dns 证书、反向代理和 Keycloak 单点登录。默认管理网取自 API 所在网卡的直连私有 IPv4 网段，可在安装或升级时用 TF_DNS_ADMIN_CIDR 收窄。只需中文后台时无需授予原生控制台权限。
 
-```nginx
-location / {
-    allow 10.0.0.0/24;
-    allow 127.0.0.1;
-    deny all;
-    proxy_pass http://127.0.0.1:5380;
-    proxy_set_header Host dns.trustforge.internal;
-    proxy_set_header X-Forwarded-Host dns.trustforge.internal;
-    proxy_set_header X-Forwarded-Proto https;
-    proxy_set_header X-Forwarded-For $remote_addr;
-    proxy_set_header X-Forwarded-Prefix "";
-}
-```
-
-在原生 Administration → Groups 创建 TF-DNS-Readers，仅授予所需区域查看权限。核对 Administration → Single Sign-On 显示的回调为 `https://dns.trustforge.internal/sso/callback`。在主机执行：
+授予 technitium 组后，用户在统一门户点击「高级 DNS 控制台」，浏览器访问 `https://dns.trustforge.internal/sso/login`。登录回调为 `https://dns.trustforge.internal/sso/callback`，本地运维登录保留在站点根路径。仅主区域只读权限由本机脚本管理，不覆盖不同的 SSO 配置。不在浏览器或日志中分享令牌和密钥。需要排查时，在主服务器重新验证：
 
 ```bash
 sudo python3 /opt/trustforge/deploy/bare-metal/connect-dns-sso.py TF-DNS-Readers
@@ -119,12 +105,14 @@ sudo python3 /opt/trustforge/deploy/bare-metal/connect-dns-sso.py TF-DNS-Readers
 
 脚本使用本机的 DNS 管理凭据，在未配置 SSO 的实例上开启仅限映射组注册。已有配置时在原生界面核对 issuer、tf-technitium、独立密钥、openid profile email 和远程组 tf-dns-login 到 TF-DNS-Readers 的映射，禁止未映射用户注册。中文后台操作 DNS 继续使用服务令牌。
 
-## 5. Stalwart 1.3 WebUI 10.0.0.15
+## 5. Mailnora（邮诺）WebUI 10.0.0.15
 
-先完成 OPERATIONS.md 的 TLS 绑定并从浏览器验证 https://mail.trustforge.internal/admin。更换此前暴露的密码，测试恢复管理员流程，移除临时恢复凭据。保留独立管理会话并备份原 Application 和 Authentication 设置。切换默认目录可能影响全部邮箱及旧客户端，请在维护窗口执行。
+沿用已有客户端 tf-stalwart、组 tf-stalwart 和角色 tf-access-stalwart，避免迁移时丢失授权。Mailnora 物理机用 `systemctl is-active mailnora` 检查服务。
+
+先确认 Mailnora 已配置可信 HTTPS 证书，再从浏览器验证 https://mail.trustforge.internal/admin。更换此前暴露的密码，测试恢复管理员流程，移除临时恢复凭据。保留独立管理会话并备份原 Application 和 Authentication 设置。切换默认目录可能影响全部邮箱及旧客户端，请在维护窗口执行。
 
 1. 在 Settings → Authentication → Directories 新增服务器级 Oidc 目录。issuerUrl 填 `https://id.trustforge.internal/realms/trustforge-dev`，acceptedAudiences 加 tf-stalwart，保留签名与受众检查。claimUsername 填 preferred_username，usernameDomain 填 trustforge.internal。不要同步管理组。关闭用户自行修改 Keycloak 用户名和公开注册，逐一核对账号对应关系。venti 对应 venti@trustforge.internal，具有同名邮箱的用户会获得该邮箱已有权限。
-2. 在现有 WebUI Application 中设置 oauthClientId 为 tf-stalwart。该客户端公开，使用 PKCE，精确回调为 `https://mail.trustforge.internal/admin/oauth/callback` 和 `https://mail.trustforge.internal/account/oauth/callback`。不填客户端密钥。离线前准备与服务器版本相符的 WebUI 包，使 stalwart 只读可访问，将 resourceUrl 指向本地文件，例如 `file:///var/lib/stalwart/webui.zip`，并验证可重新载入。
+2. 在现有 WebUI Application 中设置 oauthClientId 为 tf-stalwart。该客户端公开，使用 PKCE，精确回调为 `https://mail.trustforge.internal/admin/oauth/callback` 和 `https://mail.trustforge.internal/account/oauth/callback`。不填客户端密钥。离线前准备与服务器版本相符的 WebUI 包，使 mailnora 用户只读可访问，将 resourceUrl 指向本地文件，例如 `file:///opt/mailnora/webui.zip`，并验证可重新载入。
 3. 确认有已获授权且对应管理员邮箱的 Keycloak 账号，保存 Authentication 的 directoryId 为新目录，重载设置。只在需要全局切换时使用该方式。若要混用内置和外部目录，先核对版本和分域许可、内置客户端对应配置。无法登录时从本机恢复模式还原原目录及 Application。
 4. 通过 /account 测试普通用户，/admin 测试管理员。首次登录前未预置的邮箱可能还不能收信。浏览器会话不会自动登录 SMTP/IMAP 客户端，按客户端支持情况单独验证 OAuth 或应用专用凭据。
 

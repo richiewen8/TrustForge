@@ -54,7 +54,7 @@ def configure(kc, host):
     return client
 
 
-def dns(zone, api, host):
+def dns(zone, api, host, validate=None):
     token = (ROOT/'secrets/dns-api-token').read_text().strip()
     http = request.build_opener(request.ProxyHandler({}), identity['NoRedirect']())
     def send(action, **values):
@@ -70,11 +70,13 @@ def dns(zone, api, host):
         return [r['rData']['ipAddress'] for r in records if r['type']=='A'
                 and r['name'].rstrip('.').lower()==name and not r.get('disabled')]
     ip, = addresses(api)
+    result = validate(ip) if validate else ip
     if any(r['name'].rstrip('.').lower()==host and r['type'] in ('A','AAAA','CNAME') for r in records):
         if addresses(host) != [ip] or any(r['name'].rstrip('.').lower()==host and r['type'] in ('AAAA','CNAME') for r in records):
-            raise SystemExit('portal DNS 冲突，未覆盖记录')
+            raise SystemExit('DNS 冲突，未覆盖记录: '+host)
     else:
         send('add', domain=host, type='A', ipAddress=ip, ttl=3600, overwrite='false')
+    return result
 
 
 def main():

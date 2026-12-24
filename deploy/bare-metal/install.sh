@@ -347,7 +347,7 @@ check_package_tree() {
         deploy/bare-metal/setup-oidc.sh deploy/bare-metal/setup-acme-dns.sh
         deploy/bare-metal/install-target-helper.sh deploy/bare-metal/setup-nginx-tls.sh
         deploy/bare-metal/keycloak/trustforge-dev-realm.json
-        deploy/bare-metal/portal/setup.py deploy/bare-metal/portal/index.html
+        deploy/bare-metal/connect-dns-sso.py deploy/bare-metal/portal/setup.py deploy/bare-metal/portal/index.html
         deploy/bare-metal/portal/portal.css deploy/bare-metal/portal/portal.js
         deploy/bare-metal/portal/theme/theme.properties deploy/bare-metal/enable-ca-http.sh
         remote-helper/trustforge-certctl remote-helper/README.md
@@ -1431,7 +1431,7 @@ resume_oidc() {
     [[ ! -e /etc/nginx/sites-available/trustforge-api.conf && ! -e /etc/nginx/sites-available/trustforge-oidc.conf ]] ||
         die "HTTPS setup has already started; refusing to register services twice."
     local scripts=$APP_ROOT/deploy/bare-metal helper
-    for helper in common.sh setup-oidc.sh setup-nginx-tls.sh ca-portal.py enable-ca-http.sh; do
+    for helper in common.sh setup-oidc.sh setup-nginx-tls.sh ca-portal.py enable-ca-http.sh connect-dns-sso.py; do
         [[ -s $SCRIPT_DIR/$helper ]] || die "missing $helper beside install.sh"
     done
     systemctl is-active --quiet step-ca.service || die "step-ca is not running."
@@ -1449,7 +1449,7 @@ resume_oidc() {
     wait_for "Keycloak realm" 90 curl -fsS --max-time 5 "http://127.0.0.1:8280$discovery" ||
         die "Keycloak did not start; inspect journalctl -u keycloak -n 60 --no-pager"
     ok "Keycloak realm ready"
-    for helper in common.sh setup-oidc.sh setup-nginx-tls.sh ca-portal.py enable-ca-http.sh; do
+    for helper in common.sh setup-oidc.sh setup-nginx-tls.sh ca-portal.py enable-ca-http.sh connect-dns-sso.py; do
         if [[ ! $SCRIPT_DIR/$helper -ef $scripts/$helper ]]; then
             install -m 0755 -o root -g root "$SCRIPT_DIR/$helper" "$scripts/$helper"
         fi
@@ -1511,6 +1511,7 @@ configure_domains() {
     [[ $API_DOMAIN != "$OIDC_DOMAIN" && $API_DOMAIN != "$CA_DOMAIN" && $CA_DOMAIN != "$OIDC_DOMAIN" ]] ||
         die "API、登录和 CA 域名不能重复"
     for value in "$API_DOMAIN" "$CA_DOMAIN" "$OIDC_DOMAIN"; do
+        [[ $value != "dns.$SETUP_ZONE" ]] || die "dns.$SETUP_ZONE 已保留给高级 DNS 控制台"
         [[ $value != "portal.$SETUP_ZONE" ]] || die "portal.$SETUP_ZONE 已保留给统一应用门户"
     done
     [[ -n $ADMIN_EMAIL ]] || ADMIN_EMAIL="ops@${SETUP_ZONE}"
@@ -1654,7 +1655,7 @@ main() {
     if [[ $WITH_SELF_TLS -eq 1 ]]; then
         log "管理后台 https://${API_DOMAIN}/ （使用本地平台账号登录）"
         if [[ $WITH_LOCAL_OIDC == 1 && $WITH_STEP_CA == 1 && $WITH_ACME_DNS == 1 ]]; then
-            log "应用门户 https://portal.$SETUP_ZONE/  首次安装根证书 http://$CA_DOMAIN/"
+            log "应用门户 https://portal.$SETUP_ZONE/  首次安装根证书 http://$CA_DOMAIN/  高级 DNS https://dns.$SETUP_ZONE/"
         fi
     fi
     log "See $APP_ROOT/docs/BAREMETAL.md and $APP_ROOT/docs/OPERATIONS.md for operations and verification."

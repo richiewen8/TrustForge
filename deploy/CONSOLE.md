@@ -1,5 +1,9 @@
 # TrustForge 中文管理后台
 
+## v0.1.3 高级 DNS 与 Mailnora
+
+常用区域与记录由「DNS 管理」维护。需要原生界面时，在「统一身份管理」将用户加入 technitium 组，刷新门户权限，选择「高级 DNS 控制台」。原生组 TF-DNS-Readers 默认仅获主区域查看权限，未授权用户无需该入口。Mailnora 邮诺保留内部组名 stalwart 与客户端 tf-stalwart。详见 OPERATIONS.md。
+
 ## v0.1.2 统一应用门户
 
 用户打开 `https://portal.trustforge.internal/`，在右上角切换中文或 English。进入「统一身份管理」修改用户组和应用权限后，在门户点击「刷新权限」。个人中心提供资料、修改密码和登录设备入口。证书中心对所有用户开放。管理后台仍使用原平台角色。首次安装入口 `http://ca.trustforge.internal/` 仅分发 root.cer，完整文件哈希需向管理员独立核实。原版 v0.1.2 也可运行此次重建包的 `sudo bash deploy/upgrade-ca.sh`。

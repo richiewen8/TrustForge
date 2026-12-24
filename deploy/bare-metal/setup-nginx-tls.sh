@@ -204,7 +204,7 @@ register_and_issue() {
 
     local service_id
     service_id=""
-    if [[ $name == ca || $name == portal ]]; then
+    if [[ $name == ca || $name == portal || $name == dns ]]; then
         service_id=$(curl -fsS "${API_URL}/api/v1/console" -H "Authorization: Bearer $access_token" |
             python3 -c '
 import json,sys,uuid
@@ -297,6 +297,77 @@ EOF
     tf_ok "issued and deployed certificate for https://${domain} (auto-renewal enabled, leadTime=${RENEWAL_LEAD_TIME})"
 }
 
+setup_dns_console() {
+    local fingerprint=$1 api=$2 host=$3 network token backup address result
+    local site=/etc/nginx/sites-available/trustforge-dns.conf
+    local link=/etc/nginx/sites-enabled/trustforge-dns.conf
+    [[ $host =~ ^dns\.[a-z0-9.-]+$ && ! -L $site ]] || tf_die "invalid DNS host or site"
+    if [[ -e $site ]] && ! grep -Fxq '# TrustForge native DNS console' "$site"; then
+        tf_die "检测到自定义 DNS 站点，未覆盖"
+    fi
+    if [[ -e $link || -L $link ]]; then
+        [[ $site -ef $link && -L $link ]] || tf_die "DNS site conflict"
+    elif nginx -T 2>/dev/null | awk -v host="$host" '$1=="server_name" {for(i=2;i<=NF;i++){sub(/;$/,"",$i);if($i==host) found=1}} END{exit !found}'; then
+        tf_die "DNS 域名已绑定其他 Nginx 站点，未覆盖"
+    fi
+    local saved=""
+    if [[ -f $site ]]; then saved=$(awk '$2=="management-cidr"{print $3;exit}' "$site"); fi
+    result=$(TF_DNS_ADMIN_CIDR=${TF_DNS_ADMIN_CIDR:-$saved} python3 -B "$SCRIPT_DIR/connect-dns-sso.py" --prepare "$api" "$host")
+    read -r network address <<<"$result"
+    [[ $address =~ ^[0-9.]+$ ]] || tf_die "invalid DNS host address"
+    [[ $network =~ ^[0-9.]+/[0-9]+$ ]] || tf_die "invalid DNS management subnet"
+    mint_bootstrap_cert dns "$host"
+    register_health_action nginx-health-dns "$host"
+    backup=$(mktemp -d /root/trustforge-dns.XXXXXXXX)
+    if [[ -f $site ]]; then cp -p "$site" "$backup/site"; fi
+    tf_log "DNS 管理网段 $network，站点备份 $backup"
+    cat >"$site" <<EOF
+# TrustForge native DNS console
+# management-cidr $network
+server {
+    listen 80;
+    listen [::]:80;
+    server_name $host;
+    return 308 https://$host\$request_uri;
+}
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name $host;
+    ssl_certificate /etc/nginx/trustforge/dns/current/chain.pem;
+    ssl_certificate_key /etc/nginx/trustforge/dns/current/private-key.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    add_header Referrer-Policy no-referrer always;
+    add_header X-Frame-Options SAMEORIGIN always;
+    location / {
+        allow 127.0.0.1;
+        allow ::1;
+        allow $address;
+        allow $network;
+        deny all;
+        proxy_pass http://127.0.0.1:5380;
+        proxy_cookie_flags token secure samesite=lax;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-For \$remote_addr;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-Prefix "";
+        proxy_set_header Forwarded "";
+    }
+}
+EOF
+    ln -sfn "$site" "$link"
+    if ! nginx -t || ! systemctl reload nginx; then
+        if [[ -f $backup/site ]]; then cp -p "$backup/site" "$site"; else unlink "$link"; fi
+        tf_die "DNS nginx configuration failed"
+    fi
+    token=$(get_oidc_token)
+    register_and_issue dns "$host" nginx-health-dns "$token" "$fingerprint"
+    python3 -B "$SCRIPT_DIR/connect-dns-sso.py" TF-DNS-Readers
+    tf_ok "Technitium DNS https://$host/  SSO https://$host/sso/login"
+}
+
 setup_applications() {
     local fingerprint=$1 api login ca host token backup site oidc
     site=/etc/nginx/sites-available/trustforge-portal.conf
@@ -362,6 +433,7 @@ EOF
         fi
     fi
     tf_ok "应用门户 https://$host/"
+    setup_dns_console "$fingerprint" "$api" "dns.${host#portal.}"
 }
 
 main() {

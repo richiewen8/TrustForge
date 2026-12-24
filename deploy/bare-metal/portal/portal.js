@@ -54,8 +54,8 @@ function render(){
  const {zone,api,ca,issuer}=config;
  const roles=new Set(user.portal_roles||[]);
  if(roles.has('tf-access-nextcloud'))tile('Nextcloud','nextcloud.'+zone,'/','M6 18a5 5 0 0 1-1-10A7 7 0 0 1 19 10a4 4 0 0 1-1 8z');
- if(roles.has('tf-access-stalwart'))tile(t('企业邮箱','Mail'),'mail.'+zone,'/account/','M2 5h20v14H2zM2 5l10 8 10-8');
- if(roles.has('tf-access-technitium'))tile('Technitium DNS','dns.'+zone,'/','M2 12a10 10 0 1 0 20 0 10 10 0 1 0-20 0M2 12h20M12 2q-9 10 0 20 9-10 0-20');
+ if(roles.has('tf-access-stalwart'))tile(t('Mailnora 邮诺','Mailnora'),'mail.'+zone,'/account/','M2 5h20v14H2zM2 5l10 8 10-8');
+ if(roles.has('tf-access-technitium'))tile(t('高级 DNS 控制台','Technitium DNS'),'dns.'+zone,'/sso/login','M2 12a10 10 0 1 0 20 0 10 10 0 1 0-20 0M2 12h20M12 2q-9 10 0 20 9-10 0-20');
  if(['PlatformAdmin','CertificateOperator','Auditor'].some(r=>roles.has(r)))
   tile(t('管理后台','Admin console'),api,'/#sso=portal','M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z');
  tile(t('证书中心','Certificates'),ca,'/','M12 2L3 6v6q0 6 9 10 9-4 9-10V6zM8 12l3 3 5-6');

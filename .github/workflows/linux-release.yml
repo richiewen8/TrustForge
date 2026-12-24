@@ -217,7 +217,8 @@ jobs:
           (cd TrustForge && bash dev/test-ca-portal.sh)
           diff -r TrustForge/deploy/bare-metal/portal "$TF_UNPACKED/deploy/bare-metal/portal"
           node --check "$TF_UNPACKED/deploy/bare-metal/portal/portal.js"
-          (cd TrustForge && node dev/test-portal.cjs)
+          (cd TrustForge && node dev/test-portal.cjs && python3 -B dev/test_dns_sso.py)
+          cmp TrustForge/deploy/bare-metal/connect-dns-sso.py "$TF_UNPACKED/deploy/bare-metal/connect-dns-sso.py"
           cmp TrustForge/deploy/bare-metal/ca-portal.py "$TF_UNPACKED/deploy/bare-metal/ca-portal.py"
           cmp TrustForge/deploy/upgrade-ca.sh "$TF_UNPACKED/deploy/upgrade-ca.sh"
 
