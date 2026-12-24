@@ -1,6 +1,67 @@
 # TrustForge operations manual
 
-## v0.1.3 日常 DNS 管理与高级控制台
+## v0.1.4 备份与灾难恢复
+
+适用于 Ubuntu systemd 本地一体机，含 PostgreSQL trustforge、Keycloak 本机 H2、step-ca 本机 Badger 和内嵌 DNS。支持一个主区与一个辅助节点。外部数据库、其他机器、本机操作系统和应用二进制要另行备份。保留匹配版本的离线安装介质和虚拟机副本，参见 [VMware 恢复操作卡](docs/VMWARE-RECOVERY.md)。
+
+### 投产前准备
+
+1. 新装使用 `sudo bash deploy/bare-metal/install.sh --all-in-one --yes`，安装时自动补齐依赖。旧版按本文「现有服务器离线升级」执行，**先**从受信任内网源或离线介质安装 `restic rsync dnsutils`，确认 `restic restore --help` 支持 `--verify`。离线升级脚本不会联网安装。运行期间无需公网。
+2. 将 `/etc/trustforge-dr/` 单独加密托管到离线保管库，包含恢复口令 password、绑定标识 local.id 和初始化后生成的 nas.id。每次绑定新仓库后更新托管。禁止放在 NAS 备份目录、聊天、工单或代码库中。丢失密钥将无法解密。主机暂存区含明文，生产应使用加密磁盘。
+3. 以 PlatformAdmin 进入「备份与灾难恢复」。先验证独立的辅助 DNS。**备份会停用 trustforge、keycloak 和 step-ca**，期间主 DNS、API、登录与签发受影响。确认无签发或部署操作，冻结变更，维护窗口内点击本机加密备份。服务在本地复制后启动，随后才写入加密仓库。恢复时间取决于数据量和启动速度。请刷新查看结果，不要重复点击。
+4. 本机仓库为 `/var/lib/trustforge-dr/repository`。备份包含业务库逻辑转储、DNS、身份数据、证书与密钥、部署配置、Nginx 及相关系统配置。成功后做仓库结构检查。定期点击「全量校验」读取所有数据，再做独立恢复演练。校验不能确认业务功能或备份时效。生产建议监控最近成功时间、剩余容量和失败日志，配置 NAS 不可变快照及独立离线副本。本版不自动删除历史快照。
+
+### NAS 与每日任务
+
+由系统管理员在 `/mnt/trustforge-backup` 挂载专用 NFS 或 SMB 共享，使用受限读写账号，凭据仅存于主机受保护的凭据文件。配置开机挂载，确认只有指定主机能写入。不要把恢复口令交给 NAS。以下命令不会创建挂载。
+
+```bash
+sudo findmnt --mountpoint /mnt/trustforge-backup
+sudo trustforge-dr init --nas
+sudo trustforge-dr list --nas
+sudo systemctl status trustforge-dr.timer --no-pager
+```
+
+再次托管密钥目录。先在维护窗口运行一次「NAS 加密备份」和「NAS 全量校验」。选择每天的服务器本地小时。启动前会检查挂载类型和仓库标识，NAS 缺失时不会写回本地同名目录。任务串行执行，每约 30 秒检查队列，同日选定小时内最多自动尝试一次。错过窗口或失败不会跨时段补停服务。需先排除故障，再人工提交。关闭定时备份不取消执行中的任务。
+
+查看 `sudo journalctl -u trustforge-dr.service --since today` 和 `sudo cat /var/lib/trustforge-dr/status.json`。Web 记录仅涵盖后台和定时任务。命令行可用 `sudo trustforge-dr list` 查实际快照。停服异常时先查看服务与日志，`sudo trustforge-dr resume` 只恢复工具标记暂停的服务。若残留 private 暂存目录，排除运行中的任务后由管理员安全隔离，防止误收录旧数据。
+
+### DNS 主从同步
+
+以下 IP 为示例，请确认 10.0.0.14 空闲且属于独立宿主机。配置辅助节点为独立 Technitium，管理端口 5380 仅回环访问。只在可信内网或加密隧道中允许必要的 UDP/TCP 53，TSIG 提供认证，不加密区内容。两端校准时间，在两台原生控制台配置同名同值的独立 HMAC-SHA256 TSIG 密钥，示例名称 tf-xfr。关闭全局传送白名单，检查原有 NS 和传送策略。
+
+1. 主机执行 `sudo trustforge-dr peer trustforge.internal 10.0.0.14 tf-xfr`。命令仅绑定目标。在后台刷新后点「启用主区传送和通知」，将原默认传送范围改为该辅助 IP 并要求 TSIG。已有自定义策略时停止，须人工审核。辅助区未创建时首次检查会失败。
+2. 将已校验安装包中的 `deploy/bare-metal/trustforge-dr.py` 复制到辅助机。执行 `sudo python3 -I trustforge-dr.py secondary trustforge.internal 10.0.0.11 tf-xfr`，按提示输入该机本地 Technitium 管理员密码。已有辅助区仅按原设置重传，不改来源。若为同名主区则拒绝覆盖。
+3. 主机点击「核对主从序列号」，以后约每五分钟检查。两端必须返回权威 SOA。新增临时 A 记录，在辅助机用 `dig @10.0.0.14 主机名 A +norecurse` 确认后删除并复验，再向客户端分发两个解析地址。单独核验其他业务区、转发和递归策略。辅助区不会自动提升成可写主区，需监控 SOA 到期时间。撤销时先在主机原生控制台禁用该区域传送、清理通知及专用密钥，再移除绑定文件 replica.json。
+
+### 独立恢复演练
+
+在断开生产网络的隔离副本操作，准备同版本系统和工具。若平台无法登录，可用包内 `sudo python3 -I deploy/bare-metal/trustforge-dr.py` 替代下方的 `sudo trustforge-dr`。从保管库恢复原 `/etc/trustforge-dr`，目录 root 0700、口令 root 0600。接入原 NAS 或复制本机仓库，禁止初始化新仓库代替原数据。使用本地仓库时去掉 --nas。
+
+```bash
+sudo trustforge-dr --nas list
+sudo trustforge-dr --nas verify
+read -rp '快照 ID: ' snapshot
+sudo trustforge-dr --nas restore "$snapshot" /root/tf-drill
+```
+
+命令拒绝已存在的目标，按快照校验并输出恢复根目录。下列示例在隔离机新建数据库，已存在同名库时停止。要求已存在原 trustforge 数据库角色。
+
+```bash
+sudo bash <<'DRILL'
+set -eu
+cd /root/tf-drill/var/lib/trustforge-dr/private
+test -s manifest.json
+test -s trustforge.dump
+runuser -u postgres -- createdb -O trustforge trustforge_drill
+runuser -u postgres -- pg_restore --exit-on-error --single-transaction --no-owner --role=trustforge -d trustforge_drill <trustforge.dump
+runuser -u postgres -- psql -d trustforge_drill -c 'SELECT count(*) FROM managed_services'
+DRILL
+```
+
+恢复工具不会自动覆盖生产数据。接管时停用恢复机上的定时器和业务服务，按第 3 节还原正式库，核对原数据库角色口令。比对恢复树中的 etc、var、opt、usr 与目标机，逐项恢复业务目录、属主、权限和符号链接。先审核 systemd、sudoers 和可执行文件，禁止整体覆盖系统根目录。核验 CA 指纹、吊销记录、身份与权限差异，按 VMware 操作卡验收后再切换。完成演练后按组织要求安全清除明文副本。
+
+## v0.1.4 日常 DNS 管理与高级控制台
 
 日常在「TrustForge → DNS 管理」创建区域、维护 A、AAAA、CNAME 和 TXT 记录。平台用独立服务令牌访问内置 Technitium。无需给普通用户开通原生控制台，也不需要单独部署第二台 DNS 服务器。
 
@@ -32,9 +93,9 @@ sudo nginx -t
 
 预期主机解析至 10.0.0.11，5380 只监听本机，状态包含 ssoEnabled=true，登录返回 302。还须用浏览器完成回调验收。只需重新核对组映射和登录跳转时，可执行 `sudo python3 /opt/trustforge/deploy/bare-metal/connect-dns-sso.py TF-DNS-Readers`。
 
-## v0.1.3 统一应用门户 · Application portal
+## v0.1.4 统一应用门户 · Application portal
 
-新装和升级均使用下节的 Linux 包。请下载 v0.1.3 归档及匹配的校验文件。安装完成后使用内网 DNS、Keycloak、step-ca 和本地静态资源，不访问外网。域名示例按实际主域名替换。
+新装和升级均使用下节的 Linux 包。请下载 v0.1.4 归档及匹配的校验文件。安装完成后使用内网 DNS、Keycloak、step-ca 和本地静态资源，不访问外网。域名示例按实际主域名替换。
 
 | 入口 | 用途 |
 | --- | --- |
@@ -69,20 +130,20 @@ sudo sha256sum /var/www/trustforge-ca/root.cer
 
 检查门户返回 200、登录首页返回 302 且 Location 指向门户、发现端点可读。使用两个不同权限的账号验证应用列表、语言切换和退出。若已有自定义登录站点，请核对精确的根路径跳转，保留 /realms/、/resources/ 和 /admin/ 代理。脚本输出 /root/trustforge-portal.* 下的 Nginx 备份路径；恢复跳转时将其中 oidc 还原至 /etc/nginx/sites-available/trustforge-oidc.conf，运行 sudo nginx -t 后再重载。若登录主题异常，在 master 管理端将 trustforge-dev 的 Login theme 切回原主题。该操作不删除用户或授权。
 
-## v0.1.3 内网 CA 管理中心与证书门户
+## v0.1.4 内网 CA 管理中心与证书门户
 
 全新 Ubuntu 26.04 一体机在解压目录执行 `sudo bash deploy/bare-metal/install.sh --all-in-one --yes`。输入主域名后自动建立 ca 子域名，支持 `--ca-domain`。下例使用 trustforge.internal。门户与管理平台使用不同站点，门户不需要账号和外网资源。防火墙只允许可信内网访问，签发仍使用原有 9000 端口。外部 CA 和仅 API 安装不自动启用本机门户。
 
 ### 现有服务器离线升级
 
-适用已安装 90 天续期修复的 v0.1.1 及 v0.1.2 本地一体机。先备份系统，确认本机 Keycloak、平台操作员凭据、SSH 部署助手、step-ca、DNS 及 API 可用，没有运行中的证书任务。将 Linux 包与同版校验文件复制到主机家目录，在维护窗口执行。API 和 DNS 会短暂重启，需重新登录。
+适用已安装 90 天续期修复的 v0.1.1 、v0.1.2 及 v0.1.3 本地一体机。先备份系统，确认本机 Keycloak、平台操作员凭据、SSH 部署助手、step-ca、DNS 及 API 可用，没有运行中的证书任务。将 Linux 包与同版校验文件复制到主机家目录，在维护窗口执行。API 和 DNS 会短暂重启，需重新登录。
 
 ```bash
 cd ~
-sha256sum -c trustforge-0.1.3-linux.tar.gz.sha256 &&
+sha256sum -c trustforge-0.1.4-linux.tar.gz.sha256 &&
 update=$(mktemp -d "$HOME/trustforge-update.XXXXXXXX") &&
-tar -xzf trustforge-0.1.3-linux.tar.gz -C "$update" &&
-cd "$update/trustforge-0.1.3-linux" &&
+tar -xzf trustforge-0.1.4-linux.tar.gz -C "$update" &&
+cd "$update/trustforge-0.1.4-linux" &&
 sudo bash deploy/upgrade-ca.sh
 ```
 

@@ -12,6 +12,8 @@ if [[ ! -s /etc/trustforge/secrets/identity-clients.json ]]; then
     api=$(awk '$1=="server_name"{sub(/;$/,"",$2); print $2; exit}' /etc/nginx/sites-enabled/trustforge-api.conf)
     python3 -B deploy/bare-metal/setup-identity.py --api-domain "$api"
 fi
+bash deploy/bare-metal/setup-dr.sh
+install -m 0644 docs/VMWARE-RECOVERY.md /opt/trustforge/docs/
 bash deploy/upgrade-health.sh
 dest=/opt/trustforge/deploy/bare-metal
 install -m 0755 deploy/bare-metal/{setup-nginx-tls.sh,ca-portal.py,enable-ca-http.sh,connect-dns-sso.py,common.sh} "$dest/"

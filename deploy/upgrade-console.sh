@@ -23,7 +23,7 @@ env_file=/etc/trustforge/trustforge.env
 state=/var/lib/trustforge/install.json
 old=$(readlink -f "$app/current")
 [[ $old == "$app/"* && -f $old/TrustForge.dll ]] || tf_die "当前应用目录不符"
-grep -Eq '"packageVersion": "0[.]1[.][123]"' "$state" || tf_die "仅支持 v0.1.1 至 v0.1.3 安装包"
+grep -Eq '"packageVersion": "0[.]1[.][1234]"' "$state" || tf_die "仅支持 v0.1.1 至 v0.1.4 安装包"
 if [[ $old == "$app/0.1.1-8874473-"* ]]; then
     setup_users=1
 else

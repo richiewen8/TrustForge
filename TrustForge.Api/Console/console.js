@@ -10,6 +10,7 @@ const pages={
  renew:['自动续期','按服务设置到期前的提前量，关闭后仍可手动申请','M3 11a9 9 0 0 1 16-5l2 3M21 4v5h-5M21 13a9 9 0 0 1-16 5l-2-3M3 20v-5h5'],
  jobs:['签发任务','最近 80 条手动申请与自动续期任务','M7 5H4v16h16V5h-3M8 3h8v4H8zM8 11h8M8 16h6'],
  dns:['DNS 管理','管理授权区域的 A、AAAA、CNAME 和 TXT 记录','M2 12a10 10 0 1 0 20 0 10 10 0 1 0-20 0M2 12h20M12 2q-9 10 0 20 9-10 0-20'],
+ recovery:['备份与灾难恢复','加密备份、NAS 维护窗口与辅助 DNS','M12 3a9 9 0 1 1-9 9M3 4v8h8M12 8v5l3 2'],
  server:['服务器管理','管理 SSH 部署目标与服务，检查连接和部署配置','M3 3h18v7H3zM3 14h18v7H3zM7 6h1M7 17h1'],
  users:['统一身份管理','管理 Keycloak 用户、用户组和应用访问权限','M5 8a4 4 0 1 0 8 0 4 4 0 1 0-8 0M2 21v-2q0-5 7-5t7 5v2M16 4q6 4 0 8M18 15q4 1 4 6']
 };
@@ -17,7 +18,7 @@ const states={Queued:'排队中',Connecting:'连接中',GeneratingCsr:'生成请
 let session,refreshing,model,services=[],certs=[],jobs=[],admin,operator,page='home',zone='',records=[],users=[],offset=0,query='',epoch=0,poll,timer;
 const secureSession=location.protocol==='https:';
 let ca;
-let health=new Map(),scan=0,scanning=false;
+let health=new Map(),scan=0,scanning=false,recovery={};
 const icon=k=>'<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="'+pages[k][2]+'"/></svg>';
 const btn=(a,label,id='',style='link')=>'<button type="button" class="'+style+'" data-action="'+a+'" data-id="'+esc(id)+'">'+esc(label)+'</button>';
 const tag=(label,tone='')=>'<span class="tag '+tone+'">'+esc(label)+'</span>';
@@ -145,7 +146,7 @@ start();
 $('#menu').onclick=()=>$('aside').classList.toggle('open');
 $('#reload').onclick=()=>load().then(()=>page==='health'&&inspectAll()).catch(e=>toast(e.message));
 function nav(){
- $('nav').innerHTML=Object.keys(pages).filter(k=>admin||!['dns','users'].includes(k)).map(k=>
+ $('nav').innerHTML=Object.keys(pages).filter(k=>admin||!['dns','users','recovery'].includes(k)).map(k=>
   (k==='cert'?'<small>证书服务</small>':k===(admin?'dns':'server')?'<small>基础设施</small>':'')+
   '<button data-action="go" data-id="'+k+'" class="'+(page===k?'active':'')+'">'+icon(k)+pages[k][0]+'</button>').join('');
  $('#account').textContent=model.name||$('#signin').dataset.user||model.subject;
@@ -156,11 +157,14 @@ async function load(){
  const id=++epoch;clearTimeout(poll);
  const m=await api('console');if(id!==epoch)return;
  model=m;({services,certificates:certs,jobs}=m.inventory);admin=m.roles.includes('PlatformAdmin');operator=admin||m.roles.includes('CertificateOperator');
- if(!admin&&['users','dns'].includes(page))page='home';
+ if(!admin&&['users','dns','recovery'].includes(page))page='home';
  try{sessionStorage.setItem('trustforge.page',page)}catch{}
  $('#app').hidden=false;$('#login').hidden=true;nav();
  $('#actions').innerHTML='';$('#content').innerHTML='<div class="empty">正在加载…</div>';
  try{
+  if(page==='recovery'){
+   const result=await api('admin/recovery');if(id!==epoch)return;recovery=result;
+  }
   if(page==='ca'){
    const status=await api('ca');if(id!==epoch)return;ca=status;
   }
@@ -277,10 +281,29 @@ function caPanel(actions){
   row('备份与恢复','维护窗口内停止签发，离线加密备份 /etc/step-ca、平台配置和数据库。恢复后核对原根指纹，按操作文档重新生成门户并检查续期。')
  ]);
 }
+const drLabels={backup:'本机加密备份',nas:'NAS 加密备份',verify:'本机全量校验','check-nas':'NAS 全量校验',sync:'启用主区传送和通知',probe:'核对主从序列号',disable:'关闭定时备份',daily:'设置每日 NAS 备份'};
+function recoveryPanel(actions){
+ if(!recovery.available)return '<div class="notice">未安装恢复工具，请按操作手册完成一体机升级。</div>';
+ const s=recovery.state||{},p=s.peer,e=s.dns||{},c=s.current;
+ const op=k=>btn('dr',drLabels[k],k);
+ const badge=v=>v?tag(esc(v.result),v.result==='成功'?'good':v.finished?'bad':'warn'):'尚无记录';
+ actions.innerHTML=btn('dr','立即加密备份','backup','primary')+op('nas');
+ return '<div class="notice">备份会短暂停止 DNS、平台、Keycloak 和 CA。请先确认备用解析可用并进入维护窗口。请离线保管 /etc/trustforge-dr，恢复仅限服务器命令行。</div>'+
+ table('任务状态','操作|时间|进度',[
+  row(esc(drLabels[c?.action]||c?.action||'暂无操作'),date(c?.started),badge(c)),
+  ...(recovery.pending?[row(esc(recovery.pending),'—','等待执行')]:[])])+
+ table('加密仓库','目标|上次成功备份|最近备份操作|上次全量校验|操作',['backup','nas'].map((k,i)=>{
+   const v=i?'check-nas':'verify';
+   return row(i?'NAS · /mnt/trustforge-backup':'本机',date(s.lastSuccess?.[k]),badge(s[k])+'<small>'+date(s[k]?.finished)+'</small>',badge(s[v])+'<small>'+date(s[v]?.finished)+'</small>',op(v));
+ }))+
+ table('定时备份','周期|准备条件|操作',[row(s.hour==null?'已关闭':'每日 '+s.hour+':00（服务器本地时间）','先挂载 NAS 并运行 sudo trustforge-dr init --nas',op('daily')+(s.hour==null?'':op('disable')))])+
+ table('DNS 主从同步','主区|辅助机|主 / 从 SOA|最近检查|操作',p?[row(esc(p.zone),esc(p.address),esc((e.primary??'—')+' / '+(e.secondary??'—')),badge(e)+'<small>'+date(e.finished)+'</small>',op('sync')+op('probe'))]:[],'请先配置两端 TSIG 和辅助区，在主机用 trustforge-dr peer 绑定辅助机。');
+}
 function render(){
  const main=$('#content'), actions=$('#actions');
  let html=!model.worker&&['home','cert','renew'].includes(page)?'<div class="notice">证书任务处理器未启用，新任务将等待处理。</div>':'';
  const search='<input id="filter" type="search" placeholder="搜索名称、域名或地址" aria-label="筛选列表">';
+ if(page==='recovery')html+=recoveryPanel(actions);
  if(page==='ca')html+=caPanel(actions);
  if(page==='health')html+=healthPanel(actions,search);
  if(['home','cert'].includes(page)){
@@ -442,6 +465,15 @@ function saveFile(blob,name){
  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),10000);
 }
 async function act(a,id){
+ if(a==='dr'){
+  const warning=['backup','nas','daily'].includes(id)?'<p>执行备份时 DNS、管理后台、身份服务和 CA 将短暂停机。请先确认辅助 DNS 和维护窗口。</p>':
+   id==='sync'?'<p>将允许已绑定的辅助机通过指定 TSIG 传送主区，并启用变更通知。</p>':'<p>操作由服务器异步执行，请稍后刷新查看结果。</p>';
+  const hours=Object.fromEntries(Array.from({length:24},(_,i)=>[String(i).padStart(2,'0'),i+':00']));
+  return modal(drLabels[id],warning+(id==='daily'?select('hour','服务器本地时间',hours,'02'):''),'确认提交',async d=>{
+   await api('admin/recovery/'+(id==='daily'?'daily-'+d.hour:id),'POST');
+   return '已提交，请稍后刷新检查执行结果';
+  });
+ }
  const s=services.find(v=>v.id===id),c=certs.find(v=>v.serviceId===id),u=users.rows?.find(v=>v.id===id);
  const path='services/'+id;
  if(a==='newZone')return modal('新增域名区域',

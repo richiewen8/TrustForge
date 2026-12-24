@@ -219,8 +219,20 @@ jobs:
           node --check "$TF_UNPACKED/deploy/bare-metal/portal/portal.js"
           (cd TrustForge && node dev/test-portal.cjs && python3 -B dev/test_dns_sso.py)
           cmp TrustForge/deploy/bare-metal/connect-dns-sso.py "$TF_UNPACKED/deploy/bare-metal/connect-dns-sso.py"
+          cmp TrustForge/deploy/bare-metal/trustforge-dr.py "$TF_UNPACKED/deploy/bare-metal/trustforge-dr.py"
+          cmp TrustForge/deploy/bare-metal/setup-dr.sh "$TF_UNPACKED/deploy/bare-metal/setup-dr.sh"
+          python3 -B TrustForge/dev/test_dr.py
+          node --check TrustForge/TrustForge.Api/Console/console.js
           cmp TrustForge/deploy/bare-metal/ca-portal.py "$TF_UNPACKED/deploy/bare-metal/ca-portal.py"
           cmp TrustForge/deploy/upgrade-ca.sh "$TF_UNPACKED/deploy/upgrade-ca.sh"
+
+      - name: Exercise encrypted backup and isolated database restore
+        run: |
+          docker build -t trustforge-dr-test - <<'EOF'
+          FROM ubuntu:24.04
+          RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq restic dnsutils python3 postgresql rsync nodejs
+          EOF
+          docker run --rm --network none -v "$PWD/TrustForge:/src:ro" trustforge-dr-test bash /src/deploy/release/test-dr.sh
 
       - name: Validate the published archive
         run: bash TrustForge/deploy/bare-metal/install.sh --validate-package "$TF_ASSETS/$TF_PKG"
@@ -230,6 +242,7 @@ jobs:
           sudo apt-get -qq update && sudo apt-get -qq -y install shellcheck
           scripts=(
             "$TF_UNPACKED/deploy/upgrade-ca.sh"
+            "$TF_UNPACKED/deploy/bare-metal/setup-dr.sh"
             "$TF_UNPACKED/deploy/bare-metal/enable-ca-http.sh"
             TrustForge/deploy/upgrade-console.sh
             "$TF_UNPACKED/deploy/upgrade-console.sh"

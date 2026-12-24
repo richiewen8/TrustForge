@@ -324,6 +324,9 @@ which it resolves relative to the package root."
     install -m 0644 "$REPO_ROOT/TrustForge.Api/keycloak/trustforge-web.json" "$stage/$top/deploy/bare-metal/keycloak/trustforge-web.json"
     install -m 0755 "$REPO_ROOT/deploy/bare-metal/setup-identity.py" "$stage/$top/deploy/bare-metal/setup-identity.py"
     install -m 0755 "$REPO_ROOT/deploy/bare-metal/connect-dns-sso.py" "$stage/$top/deploy/bare-metal/connect-dns-sso.py"
+    install -m 0755 "$REPO_ROOT/deploy/bare-metal/"{setup-dr.sh,trustforge-dr.py} "$stage/$top/deploy/bare-metal/"
+    install -m 0644 "$REPO_ROOT/docs/VMWARE-RECOVERY.md" "$stage/$top/docs/"
+    sed -i 's|(../OPERATIONS.md)|(OPERATIONS.md)|g' "$stage/$top/docs/VMWARE-RECOVERY.md"
     install -m 0644 "$REPO_ROOT/docs/nextcloud-10.0.0.13.md" "$stage/$top/docs/"
     install -m 0755 "$REPO_ROOT/docs/nextcloud-13.sh" "$stage/$top/docs/"
     bash -n "$stage/$top/docs/nextcloud-13.sh"
@@ -334,7 +337,7 @@ which it resolves relative to the package root."
         chmod 0644 "$stage/$top/docs/$f"
     done
     # OPERATIONS.md moves into docs/ in the Linux archive.
-    sed -i 's|(docs/nextcloud-|(nextcloud-|g; s|(deploy/CONSOLE.md)|(CONSOLE.md)|g' "$stage/$top/docs/OPERATIONS.md"
+    sed -i 's|(docs/VMWARE-|(VMWARE-|g; s|(docs/nextcloud-|(nextcloud-|g; s|(deploy/CONSOLE.md)|(CONSOLE.md)|g' "$stage/$top/docs/OPERATIONS.md"
     log "staged app/, deploy/bare-metal/, remote-helper/ and docs/ under $top/"
 }
 

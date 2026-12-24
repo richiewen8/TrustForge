@@ -348,6 +348,7 @@ check_package_tree() {
         deploy/bare-metal/install-target-helper.sh deploy/bare-metal/setup-nginx-tls.sh
         deploy/bare-metal/keycloak/trustforge-dev-realm.json
         deploy/bare-metal/connect-dns-sso.py deploy/bare-metal/portal/setup.py deploy/bare-metal/portal/index.html
+        deploy/bare-metal/setup-dr.sh deploy/bare-metal/trustforge-dr.py docs/VMWARE-RECOVERY.md
         deploy/bare-metal/portal/portal.css deploy/bare-metal/portal/portal.js
         deploy/bare-metal/portal/theme/theme.properties deploy/bare-metal/enable-ca-http.sh
         remote-helper/trustforge-certctl remote-helper/README.md
@@ -1284,7 +1285,7 @@ stage_support_files() {
         "$APP_ROOT/docs"
 
     local f
-    for f in install.sh common.sh setup-step-ca.sh setup-oidc.sh setup-acme-dns.sh \
+    for f in install.sh common.sh setup-dr.sh trustforge-dr.py setup-step-ca.sh setup-oidc.sh setup-acme-dns.sh \
              install-target-helper.sh setup-nginx-tls.sh ca-portal.py enable-ca-http.sh enroll-server.py https-check.py setup-identity.py connect-dns-sso.py stalwart-tls.sh recover-login-tls.sh redirect-console.sh; do
         if [[ -f $DEPLOY_DIR/$f ]]; then
             install -m 0755 -o root -g root "$DEPLOY_DIR/$f" "$APP_ROOT/deploy/bare-metal/$f"
@@ -1325,7 +1326,7 @@ stage_support_files() {
     else
         doc_src=$root
     fi
-    for f in BAREMETAL.md DEPLOYMENT.md OPERATIONS.md IDENTITY.md README.md SECURITY.md build.md CHANGELOG.md LICENSE CONSOLE.md nextcloud-10.0.0.13.md; do
+    for f in BAREMETAL.md DEPLOYMENT.md OPERATIONS.md IDENTITY.md README.md SECURITY.md build.md CHANGELOG.md LICENSE CONSOLE.md nextcloud-10.0.0.13.md VMWARE-RECOVERY.md; do
         if [[ -f $doc_src/$f ]]; then
             install -m 0644 -o root -g root "$doc_src/$f" "$APP_ROOT/docs/$f"
         elif [[ -f $root/docs/$f ]]; then
@@ -1643,6 +1644,9 @@ main() {
     generate_env_file "$dns_admin_password"
     provision_postgres
     run_migrations
+    if (( WITH_LOCAL_OIDC && WITH_STEP_CA && WITH_SELF_TLS )); then
+        bash "$DEPLOY_DIR/setup-dr.sh" --install-dependencies
+    fi
     free_port_53_stub
     install_unit
     verify_runtime

@@ -133,6 +133,8 @@ internal static class ConsoleEndpoints
                 return Results.Problem("内网服务请求失败，请检查本地 DNS、身份服务及其授权。", statusCode: 502);
             }
         });
+        admin.MapGet("/recovery", RecoveryCenter.Status);
+        admin.MapPost("/recovery/{action}", RecoveryCenter.Submit);
         admin.MapPost("/enroll", (EnrollmentRequest request, ClaimsPrincipal user, ServerEnrollment enrollment,
             CancellationToken ct) => enrollment.RunAsync(request, user, ct));
         admin.MapPost("/https-check", async (CheckPair pair, EnrollmentChecks checks, CancellationToken ct) =>
