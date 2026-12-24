@@ -134,6 +134,20 @@ def backup(cmd):
     finally:
         shutil.rmtree(STAGE)
     run(*cmd, 'check')
+    return latest(cmd)
+
+
+def latest(cmd):
+    snapshots = json.loads(out(*cmd, 'snapshots', '--json', '--tag', 'trustforge-v1', '--latest', '1'))
+    require(snapshots, '仓库尚无 TrustForge 备份')
+    item = max(snapshots, key=lambda entry: dt.datetime.fromisoformat(entry['time']))
+    return dict(snapshot=item['id'][:12], captured=item['time'])
+
+
+def verify(cmd):
+    snapshot = latest(cmd)
+    run(*cmd, 'check', '--read-data', timeout=86400)
+    return snapshot
 
 
 def restore(cmd, snapshot, target):
@@ -274,10 +288,10 @@ def worker():
             dest = 'nas' if action in ('nas','check-nas') else 'local'
             cmd = repo(dest)
             if action in ('backup','nas'):
-                backup(cmd)
+                event.update(backup(cmd))
                 state.setdefault('lastSuccess', {})[action] = now()
             else:
-                run(*cmd, 'check', '--read-data', timeout=86400)
+                event.update(verify(cmd))
         event['result'] = '成功'
     except Exception as exc:
         event['result'] = str(exc) if isinstance(exc, RuntimeError) else '失败，请检查 systemd 日志'
@@ -324,9 +338,9 @@ def main():
         elif a.action == 'restore':
             restore(cmd, a.args[0], Path(a.args[1]))
         elif a.action == 'verify':
-            run(*cmd, 'check', '--read-data', timeout=86400)
+            print(verify(cmd))
         elif a.action == 'backup':
-            backup(cmd)
+            print(backup(cmd))
 
 
 if __name__ == '__main__':

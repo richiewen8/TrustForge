@@ -51,7 +51,7 @@ class Recovery(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             status = root/'status.json'
-            backup = Mock()
+            backup = Mock(return_value={'snapshot':'12345678'})
             with patch.dict(dr['worker'].__globals__, QUEUE=root, STATE=status, PEER=root/'peer',
                             repo=Mock(return_value=[]), backup=backup), patch('shutil.chown'):
                 (root/f'daily-{datetime.datetime.now().hour:02}').touch()

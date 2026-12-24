@@ -20,6 +20,7 @@ EOF
 chmod +x /usr/local/bin/systemctl
 dr() { python3 -I /src/deploy/bare-metal/trustforge-dr.py "$@"; }
 dr init
+if dr verify >/dev/null 2>&1; then exit 1; fi
 if dr init --nas 2>/dev/null; then exit 1; fi
 touch /run/trustforge-dr/queue/backup
 dr worker

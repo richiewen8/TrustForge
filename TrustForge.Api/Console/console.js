@@ -286,7 +286,7 @@ function recoveryPanel(actions){
  if(!recovery.available)return '<div class="notice">未安装恢复工具，请按操作手册完成一体机升级。</div>';
  const s=recovery.state||{},p=s.peer,e=s.dns||{},c=s.current;
  const op=k=>btn('dr',drLabels[k],k);
- const badge=v=>v?tag(esc(v.result),v.result==='成功'?'good':v.finished?'bad':'warn'):'尚无记录';
+ const badge=v=>v?tag(esc(v.result),v.result==='成功'?'good':v.finished?'bad':'warn')+(v.snapshot?'<small>快照 '+esc(v.snapshot)+'</small>':''):'尚无记录';
  actions.innerHTML=btn('dr','立即加密备份','backup','primary')+op('nas');
  return '<div class="notice">备份会短暂停止 DNS、平台、Keycloak 和 CA。请先确认备用解析可用并进入维护窗口。请离线保管 /etc/trustforge-dr，恢复仅限服务器命令行。</div>'+
  table('任务状态','操作|时间|进度',[
