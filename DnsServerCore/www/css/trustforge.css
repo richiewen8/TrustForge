@@ -36,12 +36,16 @@ html body #header #mnuUser {margin:0 0 0 6px;padding:0 0 0 16px;border-left:1px 
 html body #header #mnuUser .menu-title {color:var(--tf-ink)!important;font-size:13px;display:flex;gap:8px;align-items:center;padding:0}
 #mnuUser .glyphicon-user {padding:9px;border-radius:50%;color:var(--tf-accent);background:var(--tf-soft)}
 #mnuUser .dropdown-menu {right:0;left:auto}
-#content {min-width:0;padding-top:64px;min-height:calc(100vh - 54px)}
+html body {display:flex;flex-direction:column;height:auto!important;min-height:100vh;min-height:100dvh}
+#content {flex:1 0 auto;min-width:0;padding-top:64px;min-height:0}
 body:not(.tf-signed) #tf-breadcrumb {visibility:hidden}
-html body #footer {box-shadow:none!important}
 #content .container {min-width:0;width:100%;max-width:1720px;padding:24px 30px}
 .tf-signed #content,.tf-signed #footer {margin-left:var(--rail)}
-html body #footer {min-width:0;height:auto;background:transparent!important;text-align:center;color:var(--tf-muted)!important;padding:16px;font-size:12px}
+html body > #footer,html body:is(.light-mode,.dark-mode,.amber-mode) > #footer {
+    flex:none;min-width:0;height:auto;margin-top:0;padding:16px;
+    border-top:1px solid var(--tf-line);background:var(--tf-panel)!important;box-shadow:none!important;
+    text-align:center;color:var(--tf-muted)!important;font-size:12px;
+}
 #pageMain>.panel,#pageMain>.panel>.panel-body,#pageMain .tf-page-head {background:transparent!important;border:none!important;padding:0;margin:0;box-shadow:none}
 #pageMain .tf-page-head {display:flex;align-items:center;justify-content:space-between;height:auto!important;color:var(--tf-ink)!important}
 #tf-heading {font-size:26px;font-weight:700;margin:0 0 10px;letter-spacing:-.5px}

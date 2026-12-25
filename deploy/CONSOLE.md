@@ -43,7 +43,7 @@ cd trustforge-update/trustforge-0.1.1-linux &&
 sudo bash deploy/upgrade-console.sh
 ```
 
-已有中文后台时跳过账号初始化。仅初始版本升级时，脚本使用现有 root 专用凭据在本机 Keycloak 中创建 `trustforge-users` 客户端，授权其管理用户、查询用户和读取领域角色。只有平台管理员能通过后台调用这些功能。若已修改 Keycloak 初始管理员密码，先同步更新 `/etc/trustforge/secrets/oidc-credentials.env` 中的管理员凭据。运行中的 TrustForge 使用单独的服务凭据文件 `/etc/trustforge/secrets/console-users`。不要把该文件或初始管理员密码发给其他人。
+已有中文后台时跳过账号初始化。仅初始版本升级时，脚本使用现有 root 专用凭据在本机 Keycloak 中创建 `trustforge-users` 客户端，授权其管理用户、查询用户和读取领域角色。只有平台管理员能通过后台调用这些功能。仅在首次迁移前，若已修改 Keycloak 初始管理员密码，先同步更新 `/etc/trustforge/secrets/oidc-credentials.env` 中的管理员凭据。v0.2.1 迁移后切勿写回管理员密码，维护工具使用独立服务账号。运行中的 TrustForge 使用单独的服务凭据文件 `/etc/trustforge/secrets/console-users`。不要把该文件或初始管理员密码发给其他人。
 
 升级脚本切换应用后检查 API、网页和脚本资源。失败时恢复原环境文件和应用链接，Keycloak 中新增的客户端会保留。成功后如需手动回退，可执行
 

@@ -62,7 +62,7 @@ stage of this repository's own `Dockerfile`, copies `/out/publish` out of it, an
 `deploy/release/make-package.sh`. The package and the container image are therefore one build, not two
 builds that were compared afterwards. Nothing is compiled on your host in this mode.
 
-Use the v0.2.0 archive and matching checksum for Ubuntu 26.04. The all-in-one installer also
+Use the v0.2.1 archive and matching checksum for Ubuntu 26.04. The all-in-one installer also
 sets up a public certificate download site on the configured CA hostname (HTTPS 443).
 The native DNS site uses dns.<zone> with HTTPS and Keycloak. Set TF_DNS_ADMIN_CIDR to restrict the management subnet.
 Provide restic, rsync and dnsutils before offline upgrades. Store /etc/trustforge-dr off-host in a protected vault.
@@ -214,13 +214,13 @@ installation completes.
 ```sh
 sudo -u postgres pg_dump -U trustforge -d trustforge -Fc -f /root/trustforge-pre-upgrade.dump
 sudo tar -czf /root/dns-config-pre-upgrade.tgz -C /etc/trustforge dns
-sudo bash /path/to/trustforge-0.2.0/deploy/bare-metal/install.sh --yes --skip-postgres \
+sudo bash /path/to/trustforge-0.2.1/deploy/bare-metal/install.sh --yes --skip-postgres \
     --db-password-file /etc/trustforge/secrets/database-password \
     --oidc-authority "$(grep -oPm1 '(?<=^Authentication__Authority=).*' /etc/trustforge/trustforge.env)" \
     --oidc-audience "$(grep -oPm1 '(?<=^Authentication__Audience=).*' /etc/trustforge/trustforge.env)"
 ```
 
-From an archive rather than an unpacked directory, add `--package-file /path/trustforge-0.2.0-linux.tar.gz`
+From an archive rather than an unpacked directory, add `--package-file /path/trustforge-0.2.1-linux.tar.gz`
 to any of the forms above; the same checks run before anything is staged. From a source checkout, run
 that checkout's `deploy/bare-metal/install.sh` with no package option and with the sibling library present,
 which builds on the target as before.

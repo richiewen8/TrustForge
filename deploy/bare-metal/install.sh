@@ -1285,7 +1285,7 @@ stage_support_files() {
         "$APP_ROOT/docs"
 
     local f
-    for f in install.sh common.sh setup-dr.sh trustforge-dr.py setup-step-ca.sh setup-oidc.sh setup-acme-dns.sh \
+    for f in install.sh common.sh setup-dr.sh trustforge-dr.py trustforge-identity.py setup-step-ca.sh setup-oidc.sh setup-acme-dns.sh \
              install-target-helper.sh setup-nginx-tls.sh ca-portal.py enable-ca-http.sh enroll-server.py https-check.py setup-identity.py connect-dns-sso.py stalwart-tls.sh recover-login-tls.sh redirect-console.sh; do
         if [[ -f $DEPLOY_DIR/$f ]]; then
             install -m 0755 -o root -g root "$DEPLOY_DIR/$f" "$APP_ROOT/deploy/bare-metal/$f"
@@ -1432,7 +1432,7 @@ resume_oidc() {
     [[ ! -e /etc/nginx/sites-available/trustforge-api.conf && ! -e /etc/nginx/sites-available/trustforge-oidc.conf ]] ||
         die "HTTPS setup has already started; refusing to register services twice."
     local scripts=$APP_ROOT/deploy/bare-metal helper
-    for helper in common.sh setup-oidc.sh setup-nginx-tls.sh ca-portal.py enable-ca-http.sh connect-dns-sso.py; do
+    for helper in common.sh setup-oidc.sh setup-identity.py trustforge-identity.py setup-nginx-tls.sh ca-portal.py enable-ca-http.sh connect-dns-sso.py; do
         [[ -s $SCRIPT_DIR/$helper ]] || die "missing $helper beside install.sh"
     done
     systemctl is-active --quiet step-ca.service || die "step-ca is not running."
@@ -1450,7 +1450,7 @@ resume_oidc() {
     wait_for "Keycloak realm" 90 curl -fsS --max-time 5 "http://127.0.0.1:8280$discovery" ||
         die "Keycloak did not start; inspect journalctl -u keycloak -n 60 --no-pager"
     ok "Keycloak realm ready"
-    for helper in common.sh setup-oidc.sh setup-nginx-tls.sh ca-portal.py enable-ca-http.sh connect-dns-sso.py; do
+    for helper in common.sh setup-oidc.sh setup-identity.py trustforge-identity.py setup-nginx-tls.sh ca-portal.py enable-ca-http.sh connect-dns-sso.py; do
         if [[ ! $SCRIPT_DIR/$helper -ef $scripts/$helper ]]; then
             install -m 0755 -o root -g root "$SCRIPT_DIR/$helper" "$scripts/$helper"
         fi
@@ -1463,6 +1463,7 @@ resume_oidc() {
     wait_for "TrustForge API" 40 curl -fsS --max-time 5 http://127.0.0.1:5000/health/ready ||
         die "TrustForge did not restart after configuring console permissions."
     finish_https_setup
+    tf_install_identity_tool "$scripts"
     curl -fsS --max-time 10 "$issuer/.well-known/openid-configuration" >/dev/null ||
         die "OIDC discovery over HTTPS failed."
     curl -fsS --max-time 10 "https://$API_DOMAIN/health/ready" >/dev/null ||
@@ -1654,6 +1655,11 @@ main() {
     prune_releases
 
     run_post_install_stack
+    if (( WITH_LOCAL_OIDC )); then
+        # shellcheck source=/dev/null
+        . "$APP_ROOT/deploy/bare-metal/common.sh"
+        tf_install_identity_tool "$APP_ROOT/deploy/bare-metal"
+    fi
 
     log "TrustForge is running. DNS console 127.0.0.1:$DNS_UI_PORT, API 127.0.0.1:$API_PORT."
     if [[ $WITH_SELF_TLS -eq 1 ]]; then

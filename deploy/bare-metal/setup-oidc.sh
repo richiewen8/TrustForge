@@ -121,21 +121,29 @@ main() {
         kc_admin_pass=$(tf_env_get "$cred_file" "KC_BOOTSTRAP_ADMIN_PASSWORD" || true)
         dev_pass=$(tf_env_get "$cred_file" "TF_OIDC_DEV_PASSWORD" || true)
     fi
-    [[ -n ${kc_admin_pass:-} ]] || kc_admin_pass=$(openssl rand -hex 16)
+    local migrated=0
+    if [[ -f $cred_file ]] && grep -q '^TF_KC_PROVISIONER_SECRET=' "$cred_file"; then
+        migrated=1
+        [[ -n $dev_pass ]] || tf_die "Missing existing platform credentials"
+    elif [[ -z ${kc_admin_pass:-} ]]; then
+        kc_admin_pass=$(openssl rand -hex 16)
+    fi
     [[ -n ${dev_pass:-} ]] || dev_pass=$(openssl rand -hex 16)
 
-    (
-        umask 077
-        cat >"$cred_file" <<EOF
+    if [[ ! -f $cred_file ]] || ! grep -q '^TF_KC_PROVISIONER_ID=' "$cred_file"; then
+        (
+            umask 077
+            cat >"$cred_file" <<EOF
 KC_BOOTSTRAP_ADMIN_USERNAME=admin
 KC_BOOTSTRAP_ADMIN_PASSWORD=${kc_admin_pass}
 TF_OIDC_DEV_USERNAME=${ADMIN_USER}
 TF_OIDC_DEV_EMAIL=${ADMIN_EMAIL}
 TF_OIDC_DEV_PASSWORD=${dev_pass}
 EOF
-    )
-    chown root:root "$cred_file"
-    chmod 0600 "$cred_file"
+        )
+        chown root:root "$cred_file"
+        chmod 0600 "$cred_file"
+    fi
 
     # install -d creates missing parents as root. Keycloak must also write under data.
     install -d -m 0750 -o "$KC_USER" -g "$KC_USER" \
@@ -153,9 +161,11 @@ EOF
     install -d -m 0755 /etc/trustforge
     (
         umask 077
-        cat >"$kc_env" <<EOF
-KC_BOOTSTRAP_ADMIN_USERNAME=admin
-KC_BOOTSTRAP_ADMIN_PASSWORD=${kc_admin_pass}
+        {
+        if (( ! migrated )); then
+            printf 'KC_BOOTSTRAP_ADMIN_USERNAME=admin\nKC_BOOTSTRAP_ADMIN_PASSWORD=%s\n' "$kc_admin_pass"
+        fi
+        cat <<EOF
 TF_OIDC_DEV_USERNAME=${ADMIN_USER}
 TF_OIDC_DEV_EMAIL=${ADMIN_EMAIL}
 TF_OIDC_DEV_PASSWORD=${dev_pass}
@@ -166,6 +176,7 @@ KC_HTTP_HOST=${KC_HOST}
 KC_HTTP_PORT=${KC_PORT}
 KC_PROXY_HEADERS=xforwarded
 EOF
+        } >"$kc_env"
     )
     chown root:"$KC_USER" "$kc_env"
     chmod 0640 "$kc_env"

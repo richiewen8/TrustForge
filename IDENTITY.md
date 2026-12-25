@@ -1,6 +1,8 @@
 # 内网统一身份管理
 
-使用 10.0.0.11 上的 Keycloak 领域 `trustforge-dev`。在 Keycloak 左上角切换领域后搜索 `trustforge-operator`。它是安装时导入的 PlatformAdmin。master 的 admin 用于管理 Keycloak，不应用作日常业务账号。
+使用 10.0.0.11 上的 Keycloak 领域 `trustforge-dev`。在 Keycloak 左上角切换领域后搜索 `trustforge-operator`。它是安装时导入的 PlatformAdmin。master 中的 admin 仅供引导，按 [v0.2.1 管理员交接与恢复](OPERATIONS.md)迁移到独立的永久管理员。新永久管理员首次登录需配置 TOTP，此设置不会强制普通工作台用户绑定 OTP。
+
+v0.2.1 将安装维护与运行期用户管理分开。仅 root 可读的 `/etc/trustforge/secrets/oidc-credentials.env` 存放 tf-provisioner 的客户端凭据。它用 client_credentials 访问 trustforge-dev，直接授予 realm-management 的 manage-clients、manage-users 和 manage-realm，能改动整个业务域的认证流，禁止将其交给前端或业务服务。运行期沿用 trustforge-users 和 console-users 文件。两者均不需要 master 权限。已有服务密钥认证失败时工具停止，不会回退到个人密码。升级前须确保原引导凭据有效，迁移后不要重新写入 KC_BOOTSTRAP_ADMIN_*。
 
 ## 1. 配置控制台
 
@@ -27,7 +29,7 @@ curl -fsS https://id.trustforge.internal/realms/trustforge-dev/.well-known/openi
 python3 -c 'import sys,json; print(json.load(sys.stdin)["issuer"])'
 ```
 
-v0.2.0 一体机统一从 `https://portal.trustforge.internal/` 登录。tf-portal 使用精确 HTTPS 回调、授权码与 PKCE S256。工作台通过同源 /api/v1/session/browser 在服务端换取和续订令牌。workspace-audience 设置 trustforge-api 受众，workspace-roles 提供 role 声明。/api/v1/workspace 要求令牌来自 tf-portal，管理接口另行校验平台角色。独立 API 安装仍可使用 trustforge-web。一体机的 /emergency 密码入口仍依赖本地 Keycloak。保留各服务应急账号。
+v0.2.1 一体机统一从 `https://portal.trustforge.internal/` 登录。tf-portal 使用精确 HTTPS 回调、授权码与 PKCE S256。工作台通过同源 /api/v1/session/browser 在服务端换取和续订令牌。workspace-audience 设置 trustforge-api 受众，workspace-roles 提供 role 声明。/api/v1/workspace 要求令牌来自 tf-portal，管理接口另行校验平台角色。独立 API 安装仍可使用 trustforge-web。一体机的 /emergency 密码入口仍依赖本地 Keycloak。保留各服务应急账号。
 
 ## 2. 分配权限
 

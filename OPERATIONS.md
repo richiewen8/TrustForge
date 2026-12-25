@@ -1,6 +1,35 @@
 # TrustForge operations manual
 
-## v0.2.0 一体机使用与升级
+## v0.2.1 一体机使用与升级
+
+### 首次安装与旧版升级后的管理员交接
+
+下方「现有服务器离线升级」适用于 v0.2.0。本节仅适用于本机单节点 Keycloak 26.8.2。外部身份提供方继续由其管理员维护。升级前完成加密备份和恢复验证，另存恢复密钥，确认能从 VMware 控制台使用 sudo。保留当前管理会话，先校准手机和服务器时钟。安装和升级后均需完成以下交接。
+
+1. 安装或升级脚本会创建业务域维护账号并提示输入永久管理员名称，例如 `kc-ops`。使用独立的至少 16 位密码。回车跳过或无人值守时，临时管理员仍然存在，稍后在服务器交互终端执行 `sudo trustforge-identity prepare`。同名用户不会被覆盖。密码、验证码和二维码禁止发到工单或聊天。
+2. 新开隐私窗口访问 [Keycloak 管理控制台](https://id.trustforge.internal/admin/master/console/)，使用新账号登录 master，按提示用离线 TOTP 应用扫码或手工录入，输入验证码完成绑定。确认可以管理领域并保持页面打开。此密码与工作台用户密码独立。只在可信管理网开放管理控制台。
+3. 等待下一组动态验证码。在维护窗口执行以下命令，输入永久管理员密码和新验证码。程序校验业务维护账号、永久用户 ID、master 管理员角色、OTP、浏览器会话及旧用户的临时标记。验证成功才删除临时用户并清理两个配置文件内的引导凭据。Keycloak 将短暂重启。
+
+```bash
+sudo trustforge-identity finalize
+sudo systemctl is-active keycloak
+curl -fsS https://id.trustforge.internal/realms/trustforge-dev/.well-known/openid-configuration >/dev/null &&
+sudo trustforge-identity status
+```
+
+4. 服务初始化可能需要数十秒。确认 status 退出码为 0，再用全新窗口验证永久管理员需要密码和动态验证码，原临时账号已消失。用普通账号登录工作台，分别核对已授权和未授权应用。检查 DNS 查询、证书健康和备份任务。迁移完成后重新做一次加密备份，旧备份可能包含仍能登录的旧身份数据。
+
+若密码或验证码错误，先检查时间与输入，勿连续重试。已创建账号可重复 prepare 继续。若删除成功后因重启失败中断，先修复并启动 Keycloak，再重新登录永久管理员，重新执行 finalize。不要把永久管理员密码写入配置文件。若发现旧凭据不符、同名客户端、非临时管理员或权限异常，停止变更并核对原配置。回滚时恢复同一时间点的应用、Keycloak 数据和配置，单独回退旧脚本会重新依赖已删除的账号。
+
+### 管理员丢失密码或手机
+
+只适用于本安装器管理的单节点、默认本地 H2 数据库及 /opt/keycloak。若仍有另一名永久管理员，优先在 master 中重设密码或移除丢失的 OTP 并要求重新绑定。全部管理员不可用时，使用主机控制台。先确认备份可用、没有其他节点或进程访问同一数据库。该操作会暂停统一登录，不依赖工作台或外网。
+
+```bash
+sudo trustforge-identity recover
+```
+
+输入 `RECOVER`，设置独立应急密码并记录输出的随机用户名。工具停服后调用 Keycloak 的 bootstrap-admin，并在退出时尝试重新启动。若启动失败，检查 `sudo journalctl -u keycloak -n 60`。服务就绪后用该临时用户登录 master，修复原永久管理员，重新绑定 OTP。用另一窗口确认永久管理员可登录。立即执行 `sudo trustforge-identity cleanup tf-recovery-实际随机后缀`，按提示用永久管理员验证，确认应急账号已删除，检查管理事件。应急用户没有自动过期机制。status 验证维护权限与本机迁移凭据，不代替应急账号清点。
 
 普通用户收藏 [统一工作台](https://portal.trustforge.internal/)。示例使用 trustforge.internal，请替换为安装时填写的主域名。新电脑先按本文的 CA 首次信任步骤核对指纹并安装根证书。日常操作无需输入 API、DNS 或身份服务地址。
 
@@ -115,7 +144,7 @@ DRILL
 
 恢复工具不会自动覆盖生产数据。接管时停用恢复机上的定时器和业务服务，按第 3 节还原正式库，核对原数据库角色口令。比对恢复树中的 etc、var、opt、usr 与目标机，逐项恢复业务目录、属主、权限和符号链接。先审核 systemd、sudoers 和可执行文件，禁止整体覆盖系统根目录。核验 CA 指纹、吊销记录、身份与权限差异，按 VMware 操作卡验收后再切换。完成演练后按组织要求安全清除明文副本。
 
-## v0.2.0 日常 DNS 管理与高级控制台
+## v0.2.1 日常 DNS 管理与高级控制台
 
 ### 新版 DNS 工作台
 
@@ -180,7 +209,7 @@ sudo nginx -t
 
 预期主机解析至 10.0.0.11，5380 只监听本机，状态包含 ssoEnabled=true，登录返回 302。还须用浏览器完成回调验收。只需重新核对组映射和登录跳转时，可执行 `sudo python3 /opt/trustforge/deploy/bare-metal/connect-dns-sso.py TF-DNS-Readers`。
 
-## v0.2.0 统一工作台 · Workspace
+## v0.2.1 统一工作台 · Workspace
 
 新装和升级均使用下节的 Linux 包。请使用 v0.2.0 归档及匹配的校验文件。安装完成后使用内网 DNS、Keycloak、step-ca 和本地静态资源，不访问外网。域名示例按实际主域名替换。
 
@@ -223,14 +252,14 @@ sudo sha256sum /var/www/trustforge-ca/root.cer
 
 ### 现有服务器离线升级
 
-适用已安装 90 天续期修复的 v0.1.1 、v0.1.2、v0.1.3、v0.1.4 及 v0.1.5 本地一体机。先备份系统，确认本机 Keycloak、平台操作员凭据、SSH 部署助手、step-ca、DNS 及 API 可用，没有运行中的证书任务。将 Linux 包与同版校验文件复制到主机家目录，在维护窗口执行。API 和 DNS 会短暂重启，需重新登录。
+适用已安装 90 天续期修复的 v0.1.1 、v0.1.2、v0.1.3、v0.1.4、v0.1.5 及 v0.2.0 本地一体机。先备份系统，确认本机 Keycloak、平台操作员凭据、SSH 部署助手、step-ca、DNS 及 API 可用，没有运行中的证书任务。将 Linux 包与同版校验文件复制到主机家目录，在维护窗口执行。API 和 DNS 会短暂重启，需重新登录。
 
 ```bash
 cd ~
-sha256sum -c trustforge-0.2.0-linux.tar.gz.sha256 &&
+sha256sum -c trustforge-0.2.1-linux.tar.gz.sha256 &&
 update=$(mktemp -d "$HOME/trustforge-update.XXXXXXXX") &&
-tar -xzf trustforge-0.2.0-linux.tar.gz -C "$update" &&
-cd "$update/trustforge-0.2.0-linux" &&
+tar -xzf trustforge-0.2.1-linux.tar.gz -C "$update" &&
+cd "$update/trustforge-0.2.1-linux" &&
 sudo bash deploy/upgrade-ca.sh
 ```
 

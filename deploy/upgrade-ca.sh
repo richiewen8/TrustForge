@@ -21,10 +21,13 @@ bash deploy/bare-metal/setup-dr.sh
 install -m 0644 docs/VMWARE-RECOVERY.md /opt/trustforge/docs/
 bash deploy/upgrade-health.sh
 dest=/opt/trustforge/deploy/bare-metal
-install -m 0755 deploy/bare-metal/{setup-nginx-tls.sh,ca-portal.py,enable-ca-http.sh,connect-dns-sso.py,common.sh} "$dest/"
+install -m 0755 deploy/bare-metal/{setup-nginx-tls.sh,ca-portal.py,enable-ca-http.sh,connect-dns-sso.py,common.sh,setup-oidc.sh,trustforge-identity.py} "$dest/"
 install -m 0644 docs/OPERATIONS.md docs/IDENTITY.md /opt/trustforge/docs/
 cp -R deploy/bare-metal/portal "$dest/"
 bash "$dest/setup-nginx-tls.sh" --portal-only --applications
+# shellcheck source=/dev/null
+. "$dest/common.sh"
+tf_install_identity_tool "$dest"
 python3 - <<'PY'
 import json, pathlib
 state = pathlib.Path("/var/lib/trustforge/install.json")

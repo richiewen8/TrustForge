@@ -26,7 +26,10 @@ def test(api):
         import sys
         sys.argv=[sys.argv[0],str(port)]
         exec(snippet.replace('/etc/trustforge/secrets',tmp),scope)
-        service=kc['Keycloak'](port,env)
+        from test_keycloak_admin import migrate
+        api=migrate(port,Path(tmp)/'oidc-credentials.env',env)
+        exec(snippet.replace('/etc/trustforge/secrets',tmp),scope)
+        service=kc['Keycloak'](port,kc['read_env'](Path(tmp)/'oidc-credentials.env'))
         service.token=scope['access']
     template = Path('TrustForge.Api/keycloak/trustforge-web.json')
     args = ('trustforge.internal','api.trustforge.internal','/apps/user_oidc/code',template)

@@ -126,8 +126,12 @@ def token(realm, form):
     except urllib.error.HTTPError as exc:
         sys.exit(f"Keycloak {realm}/{form['client_id']} 获取令牌失败，HTTP {exc.code}")
 
-admin = token('master', dict(grant_type='password', client_id='admin-cli',
-    username=values['KC_BOOTSTRAP_ADMIN_USERNAME'], password=values['KC_BOOTSTRAP_ADMIN_PASSWORD']))
+if 'TF_KC_PROVISIONER_SECRET' in values:
+    admin = token('trustforge-dev', dict(grant_type='client_credentials', client_id='tf-provisioner',
+        client_secret=values['TF_KC_PROVISIONER_SECRET']))
+else:
+    admin = token('master', dict(grant_type='password', client_id='admin-cli',
+        username=values['KC_BOOTSTRAP_ADMIN_USERNAME'], password=values['KC_BOOTSTRAP_ADMIN_PASSWORD']))
 
 def request(path, data=None, bearer=admin, method=None):
     req = urllib.request.Request(base + '/admin/realms/trustforge-dev/' + path,
@@ -138,7 +142,7 @@ def request(path, data=None, bearer=admin, method=None):
             raw = response.read()
             return json.loads(raw) if raw else None
     except urllib.error.HTTPError as exc:
-        identity = 'admin-cli' if bearer == admin else 'trustforge-users'
+        identity = 'provisioner' if bearer == admin else 'trustforge-users'
         sys.exit(f"Keycloak {identity} {req.get_method()} {path} 失败，HTTP {exc.code}")
 
 name = 'trustforge-users'
@@ -200,6 +204,12 @@ os.replace(output.name, root / 'console-users')
 PY
     tf_env_set "$2" Console__UserAdminSecretRef secret://file//etc/trustforge/secrets/console-users
     tf_ok "Keycloak user management connected"
+}
+
+tf_install_identity_tool() {
+    install -d -m 0755 /usr/local/sbin
+    ln -sfn "$1/trustforge-identity.py" /usr/local/sbin/trustforge-identity
+    python3 -I "$1/trustforge-identity.py" prepare
 }
 
 tf_detect_primary_ip() {

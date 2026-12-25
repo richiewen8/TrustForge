@@ -220,6 +220,11 @@ jobs:
           (cd TrustForge && node dev/test-portal.cjs && python3 -B dev/test_dns_sso.py)
           cmp TrustForge/deploy/bare-metal/connect-dns-sso.py "$TF_UNPACKED/deploy/bare-metal/connect-dns-sso.py"
           cmp TrustForge/deploy/bare-metal/trustforge-dr.py "$TF_UNPACKED/deploy/bare-metal/trustforge-dr.py"
+          for helper in trustforge-identity.py setup-identity.py; do
+            test -x "$TF_UNPACKED/deploy/bare-metal/$helper"
+            cmp "TrustForge/deploy/bare-metal/$helper" "$TF_UNPACKED/deploy/bare-metal/$helper"
+          done
+          python3 -I "$TF_UNPACKED/deploy/bare-metal/trustforge-identity.py" --help
           cmp TrustForge/deploy/bare-metal/setup-dr.sh "$TF_UNPACKED/deploy/bare-metal/setup-dr.sh"
           python3 -B TrustForge/dev/test_dr.py
           node --check TrustForge/TrustForge.Api/Console/console.js

@@ -36,17 +36,26 @@ class NoRedirect(request.HTTPRedirectHandler):
 
 
 class Keycloak:
-    def __init__(self, port, credentials):
+    def __init__(self, port, credentials, realm=REALM):
+        self.realm = realm
         self.url = 'http://127.0.0.1:' + str(port)
         self.http = request.build_opener(request.ProxyHandler({}), NoRedirect())
-        form = parse.urlencode(dict(client_id='admin-cli', grant_type='password',
-            username=credentials['KC_BOOTSTRAP_ADMIN_USERNAME'],
-            password=credentials['KC_BOOTSTRAP_ADMIN_PASSWORD']))
-        with self.http.open(self.url+'/realms/master/protocol/openid-connect/token', form.encode(), timeout=12) as r:
+        if 'TF_KC_PROVISIONER_SECRET' in credentials:
+            issuer = REALM
+            form = dict(client_id='tf-provisioner', grant_type='client_credentials',
+                        client_secret=credentials['TF_KC_PROVISIONER_SECRET'])
+        else:
+            issuer = 'master'
+            form = dict(client_id='admin-cli', grant_type='password',
+                        username=credentials['KC_BOOTSTRAP_ADMIN_USERNAME'],
+                        password=credentials['KC_BOOTSTRAP_ADMIN_PASSWORD'])
+            if credentials.get('totp'):
+                form['totp'] = credentials['totp']
+        with self.http.open(self.url+'/realms/'+issuer+'/protocol/openid-connect/token', parse.urlencode(form).encode(), timeout=12) as r:
             self.token = json.load(r)['access_token']
 
     def call(self, path, body=None, method=None):
-        url = self.url+'/admin/realms/'+REALM+('/'+path if path else '')
+        url = self.url+'/admin/realms/'+self.realm+('/'+path if path else '')
         req = request.Request(url, None if body is None else json.dumps(body).encode(), method=method,
             headers={'Content-Type':'application/json','Authorization':'Bearer '+self.token})
         try:
