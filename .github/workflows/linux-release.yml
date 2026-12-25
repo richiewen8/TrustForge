@@ -53,6 +53,11 @@ jobs:
         with:
           path: TrustForge
 
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.25.x'
+          cache: false
+
       - uses: actions/checkout@v7
         with:
           repository: ${{ env.LIBRARY_REPO }}
@@ -249,7 +254,19 @@ jobs:
 
       - name: Parse and lint every shell script, repo and packaged
         run: |
-          sudo apt-get -qq update && sudo apt-get -qq -y install shellcheck
+          sudo apt-get -qq update && sudo apt-get -qq -y install shellcheck python3-cryptography
+          (
+            cd TrustForge
+            export FIXTURE="$RUNNER_TEMP/rotation-test"
+            mkdir -p "$FIXTURE"
+            /usr/bin/python3 -B dev/test_ca_rotation.py "$FIXTURE"
+            go test deploy/ca/agent.go deploy/ca/agent_test.go
+            test -x "$TF_UNPACKED/deploy/ca/trustforge-agent"
+            test -s "$TF_UNPACKED/deploy/ca/trustforge-agent.exe"
+            cmp deploy/ca/rotate.py "$TF_UNPACKED/deploy/ca/rotate.py"
+            bash -n deploy/ca/setup.sh
+            bash -n deploy/ca/install-linux.sh
+          )
           scripts=(
             "$TF_UNPACKED/deploy/upgrade-ca.sh"
             "$TF_UNPACKED/deploy/bare-metal/setup-dr.sh"

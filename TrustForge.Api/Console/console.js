@@ -26,7 +26,7 @@ if(workspace)Object.assign(pages,{
  cloud:['','','M6 18a5 5 0 0 1-1-10A7 7 0 0 1 19 10a4 4 0 0 1-1 8z'],
  mail:['','','M2 5h20v14H2zM2 5l10 8 10-8']
 });
-let ca;
+let ca,lifecycle;
 let health=new Map(),scan=0,scanning=false,recovery={};
 const icon=k=>'<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="'+pages[k][2]+'"/></svg>';
 const btn=(a,label,id='',style='link')=>'<button type="button" class="'+style+'" data-action="'+a+'" data-id="'+esc(id)+'">'+esc(label)+'</button>';
@@ -75,7 +75,7 @@ async function api(path,method='GET',data,key){
    (p.errors&&Object.values(p.errors).flat().join(' '))||({403:'当前账号没有操作权限',404:'未找到对应资源',409:'资源状态已改变，请刷新'})[r.status]||'请求失败 '+r.status);
  }
  if(r.status===204)return;
- return path.includes('/pem?')?r.blob():r.json();
+ return path.includes('/pem?')||path.startsWith('admin/ca-client/')?r.blob():r.json();
 }
 $('#signin').onsubmit=async e=>{
  e.preventDefault();const f=e.target;f.querySelector('button').disabled=true;f.querySelector('output').textContent='';
@@ -205,6 +205,9 @@ async function load(){
   if(page==='recovery'){
    const result=await api('admin/recovery');if(id!==epoch)return;recovery=result;
   }
+  if(admin&&['ca','alerts'].includes(page)){
+   const result=await api('admin/ca-lifecycle');if(id!==epoch)return;lifecycle=result;
+  }
   if(page==='ca'){
    const status=await api('ca');if(id!==epoch)return;ca=status;
   }
@@ -295,6 +298,35 @@ function reportHtml(r){
   '<p>失败告警　'+alert(r.failureAlert)+'</p><p>最新告警　'+alert(r.lastAlert)+'</p>'+
   '<p>端口不通请检查开机状态、防火墙和监听配置。投递失败请检查内网告警接收端。无失败记录时无法从历史确认重试是否执行。</p>';
 }
+function rotationPanel(){
+ if(!admin||!lifecycle?.available)return '';
+ const {state:s,devices,history,proposal}=lifecycle;
+ const phases={idle:'监测中',sign:'等待离线签名',publish:'等待分发审批',activate:'并行信任 · 等待切换审批'};
+ const ready=devices.filter(d=>d.ready).length,now=Date.now()/1000;
+ const notices=[...s.alerts];
+ if(now-s.updated>600)notices.push('巡检超过 10 分钟未更新，请检查 trustforge-ca.timer');
+ for(const d of devices){
+  if(d.status==='failed')notices.push(d.name+' 安装失败');
+  if(d.seen&&now-d.seen>86400)notices.push(d.name+' 超过 24 小时未回报');
+ }
+ const alerts=notices.length?table('CA 与终端告警','异常项',notices.map(n=>row(tag(n,'warn')))):'';
+ if(page==='alerts')return alerts;
+ const controls=s.phase==='idle'?btn('rotation','生成签名请求','request'):
+  s.phase==='sign'?'':btn('rotation',s.phase==='publish'?'审批分发':'审批切换',proposal,'primary');
+ const details=[row('当前阶段',esc(phases[s.phase]),controls),
+  row('到期倒计时','根证书 '+s.rootDays+' 天 · 中间证书 '+s.issuerDays+' 天','最近巡检 '+date(s.updated*1000)),
+  row('独立签名公钥 · SHA-256',esc(s.pin||'未固定，请先在本机执行 trustforge-ca pin'),'请通过独立渠道核对')];
+ if(s.phase==='sign')details.push(row('离线请求 SHA-256',esc(s.requestHash),btn('caDownload','下载签名请求','request.json')+'签名后执行 trustforge-ca stage'));
+ details.push(row('终端安装文件',btn('caDownload','Windows x64','trustforge-agent.exe')+btn('caDownload','PowerShell 安装脚本','install-windows.ps1'),
+  btn('caDownload','Linux x64','trustforge-agent')+btn('caDownload','Linux 安装脚本','install-linux.sh')));
+ if(s.pin)details.push(row('离线介质',btn('caDownload','签名公钥','signing.pem'),s.distributed?btn('caDownload','已批准更新包 · 第 '+s.distributed+' 代','update.json'):'尚未分发'));
+ if(['publish','activate'].includes(s.phase))details.push(row('候选根 SHA-256',esc(s.candidate),'第 '+s.counter+' 代'),row('签名包 SHA-256',esc(s.digest),'两名不同管理员须在 24 小时内分别确认'));
+ return alerts+table('CA 生命周期','项目|状态|操作与说明',details)+
+  table('信任设备 · '+(s.phase==='activate'?ready+'/'+devices.length+' 已确认':devices.length+' 台登记'),'设备|安装结果|证书指纹|最近回报',
+   devices.map(d=>row(esc(d.name)+btn('retireCA','注销',d.id),tag(d.ready?'已确认':({new:'未上线',installed:'已安装',failed:'安装失败',check:'已连接'})[d.status],d.ready?'good':d.status==='failed'?'bad':''),esc(d.fingerprint||'—'),d.seen?date(d.seen*1000):'—')),
+   s.pin?btn('rotation','登记设备','enroll','primary'):'')+
+  table('近期审批','管理员|阶段与任务编号|时间',history.map(v=>row(esc(v.user),esc(v.proposal)+' '+tag(v.complete?'已复核':'发起'),date(v.at*1000))));
+}
 function caPanel(actions){
  if(!ca?.configured)return '<div class="notice">本机尚未配置 CA 门户，请按操作文档完成一体化升级。</div>';
  const link=(url,label)=>'<a target="_blank" rel="noopener noreferrer" href="'+esc(url)+'">'+esc(label)+'</a>';
@@ -356,7 +388,8 @@ function render(){
    '<details><summary>查看记录</summary><pre>'+esc(JSON.stringify(x,null,2))+'</pre></details>'))),search);
  }
  if(page==='recovery')html+=recoveryPanel(actions);
- if(page==='ca')html+=caPanel(actions);
+ if(page==='ca')html+=rotationPanel()+caPanel(actions);
+ if(page==='alerts')html=rotationPanel()+html;
  if(page==='health')html+=healthPanel(actions,search);
  if(['home','cert'].includes(page)){
   if(operator)actions.innerHTML=btn('issue','＋ 申请证书','','primary');
@@ -524,6 +557,26 @@ function saveFile(blob,name){
  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),10000);
 }
 async function act(a,id){
+ if(a==='caDownload')return saveFile(await api('admin/ca-client/'+id),id);
+ if(a==='retireCA')return modal('注销信任设备','<p>确认设备 '+esc(lifecycle.devices.find(d=>d.id===id).name)+' 已退役。第二名管理员确认后凭据作废，终端上的证书将保留。</p>','确认注销',async()=>{
+  const r=await api('admin/ca-lifecycle','POST',{action:'retire',value:id});
+  return r.queued?'设备已注销':'等待另一名管理员通过同一设备的注销按钮复核';
+ });
+ if(a==='rotation'){
+  if(id==='enroll')return modal('登记设备',field('name','唯一设备名')+'<p>将下载含专属凭据的 config.json。请安全传输，只用于该设备。</p>','登记并下载',async d=>{
+   const {token,pin,minimum}=await api('admin/ca-lifecycle','POST',{action:'enroll',value:d.name.trim()});
+   saveFile(new Blob([JSON.stringify({portal:location.origin,token,pin,minimum})],{type:'application/json'}),'config.json');
+   return '已登记，请核对离线公钥并安装客户端';
+  });
+  const request=id==='request',activate=id.startsWith('activate-');
+  return modal(request?'生成离线签名请求':activate?'审批切换签发链':'审批分发根证书',
+   request?'<p>只生成中间密钥和请求，不会改变当前信任链。</p>':
+    '<p>请与离线签名机逐项比对。第二人确认后自动执行。'+(activate?'请先确认未纳管设备也已更新，切换期间签发会短暂中断。':'设备将把新根加入系统信任库。')+'</p><p>根 SHA-256</p><code class="wrap">'+esc(lifecycle.state.candidate)+'</code><p>签名包 SHA-256</p><code class="wrap">'+esc(lifecycle.state.digest)+'</code>',
+   '确认',async()=>{
+    const result=await api('admin/ca-lifecycle','POST',{action:request?'request':'approve',value:id});
+    return result.queued?'已排队，请在巡检后刷新':'已记录，请另一名平台管理员复核';
+   });
+ }
  if(workspace&&(a==='password'||a==='authorize'))return workspace.authorize(a==='password');
  if(workspace&&page==='audit'&&a==='exportAudit')return saveFile(new Blob([JSON.stringify(activity,null,2)],{type:'application/json'}),'trustforge-audit.json');
  if(a==='dr'){

@@ -349,6 +349,8 @@ check_package_tree() {
         deploy/bare-metal/keycloak/trustforge-dev-realm.json
         deploy/bare-metal/connect-dns-sso.py deploy/bare-metal/portal/setup.py deploy/bare-metal/portal/index.html
         deploy/bare-metal/setup-dr.sh deploy/bare-metal/trustforge-dr.py docs/VMWARE-RECOVERY.md
+        deploy/ca/setup.sh deploy/ca/rotate.py deploy/ca/install-linux.sh deploy/ca/install-windows.ps1
+        deploy/ca/trustforge-agent deploy/ca/trustforge-agent.exe
         deploy/bare-metal/portal/portal.css deploy/bare-metal/portal/portal.js
         deploy/bare-metal/portal/theme/theme.properties deploy/bare-metal/enable-ca-http.sh
         remote-helper/trustforge-certctl remote-helper/README.md
@@ -1395,11 +1397,17 @@ finish_https_setup() {
         [[ $WITH_LOCAL_OIDC -eq 1 ]] && nginx_args+=(--oidc-domain "$OIDC_DOMAIN")
         if [[ $FREE_PORT_53 == 1 ]]; then
             # Complete downloads before using the authoritative-only local DNS for OIDC.
-            apt-get -qq -y --no-install-recommends install nginx openssl curl python3
+            apt-get -qq -y --no-install-recommends install nginx openssl curl python3 python3-cryptography
             nginx_args+=(--packages-installed)
             switch_host_resolver_to_local
         fi
         bash "$APP_ROOT/deploy/bare-metal/setup-nginx-tls.sh" "${nginx_args[@]}"
+        if (( WITH_LOCAL_OIDC && WITH_STEP_CA && WITH_ACME_DNS )); then
+            if [[ ! $DEPLOY_DIR/../ca -ef $APP_ROOT/deploy/ca ]]; then
+                cp -R "$DEPLOY_DIR/../ca" "$APP_ROOT/deploy/"
+            fi
+            bash "$APP_ROOT/deploy/ca/setup.sh" --install-dependencies
+        fi
     else
         switch_host_resolver_to_local
     fi

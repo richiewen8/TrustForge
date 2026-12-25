@@ -4,6 +4,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ $EUID == 0 ]] || { echo '请使用 sudo bash deploy/upgrade-ca.sh'; exit 1; }
 sha256sum -c --quiet SHA256SUMS
+python3 -I -c 'import cryptography; assert int(cryptography.__version__.split(".")[0]) >= 42' ||
+    { echo '请先离线安装 python3-cryptography >= 42'; exit 1; }
 systemctl is-active --quiet step-ca
 test -s /etc/trustforge/secrets/ssh-local.json
 test -x /usr/local/sbin/trustforge-certctl
@@ -28,6 +30,8 @@ bash "$dest/setup-nginx-tls.sh" --portal-only --applications
 # shellcheck source=/dev/null
 . "$dest/common.sh"
 tf_install_identity_tool "$dest"
+cp -R deploy/ca /opt/trustforge/deploy/
+bash /opt/trustforge/deploy/ca/setup.sh
 python3 - <<'PY'
 import json, pathlib
 state = pathlib.Path("/var/lib/trustforge/install.json")

@@ -156,6 +156,11 @@ internal static class ConsoleEndpoints
                 return Results.Problem("内网服务请求失败，请检查本地 DNS、身份服务及其授权。", statusCode: 502);
             }
         });
+        admin.MapGet("/ca-lifecycle", CaLifecycle.Status);
+        admin.MapGet("/ca-client/{name}", CaLifecycle.Download);
+        admin.MapPost("/ca-lifecycle", CaLifecycle.Submit);
+        api.MapPost("/ca-agent", CaLifecycle.Report).AllowAnonymous()
+            .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(2048));
         admin.MapGet("/recovery", RecoveryCenter.Status);
         admin.MapPost("/recovery/{action}", RecoveryCenter.Submit);
         admin.MapPost("/enroll", (EnrollmentRequest request, ClaimsPrincipal user, ServerEnrollment enrollment,

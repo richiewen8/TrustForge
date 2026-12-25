@@ -1,6 +1,98 @@
 # TrustForge operations manual
 
-## v0.2.1 一体机使用与升级
+## v0.3.0 根证书轮换和终端分发
+
+适用一键安装的 Ubuntu 26.04 单机、默认路径的 step-ca 和本地 Keycloak。外部 CA、HSM、多节点、改过签发密钥路径的站点请继续由原 CA 管理员轮换。原有 HTTPS 证书和 90 天续期策略保持不变。升级只安装巡检与工具，不会直接替换任何根。受信任根能为任意域名建立信任，请先在隔离网络演练整套流程。
+
+### 部署与巡检
+
+- 现有 v0.2.1 系统按下文「现有服务器离线升级」操作。新安装仍运行包内 deploy/bare-metal/install.sh。主机和离线签名工作站使用 Ubuntu 26.04 的 Python 3 和 python3-cryptography 42 以上版本。离线升级前从受信任的内网源备齐依赖。客户端已编译，无需 Go 或联网下载。源码打包需 Go 1.25 和原有构建工具。
+- 确保有两名分别保管凭据、不同 Keycloak 用户 ID 的平台管理员。使用独立浏览器会话，避免共享账号，限制平台角色分配权限。普通用户、审计员、证书操作员不能批准。master 管理员的 OTP 不会自动覆盖工作台账号，请按本地身份策略给两名审批人开启 MFA。审批按工作台令牌中的 sub 识别，不是两份独立硬件签名。
+- 首先完成加密备份及隔离恢复验证，记录旧根 SHA-256、管理员控制台和 VMware 应急入口，确认终端、签名机、服务器使用一致时间。维护期间避免备份、签发和轮换并发。轮换工具与备份共用互斥锁。
+- 「CA 管理中心」展示根和中间 CA 剩余天数、签名公钥摘要、终端覆盖情况和审批记录。启动后约 90 秒巡检，之后每分钟执行。根剩余 365 天或中间 CA 剩余 180 天时告警并自动生成请求。后台「告警中心」显示 CA、安装失败、超过一天未回报及巡检停滞。系统日志记录变化和每日到期提醒。未配置外部短信或邮件。查看队列进度时刷新页面。
+
+```bash
+sudo systemctl status trustforge-ca.timer --no-pager
+sudo trustforge-ca status
+sudo journalctl -u trustforge-ca.service -n 40 --no-pager
+sudo openssl x509 -in /etc/trustforge/secrets/root_ca.crt -noout -dates -fingerprint -sha256
+```
+
+### 第一次建立独立签名信任
+
+1. 从校验过的 Linux 包复制 deploy/ca/rotate.py 到离线签名机。使用全新加密目录，执行以下命令。设置独立强密码，记录显示的 SHA-256。管理员和签名保管员应分离。留两份离线加密备份，签名私钥 signing.key、根私钥 root.key 及密码都不能传给服务器或终端。
+
+```bash
+umask 077
+mkdir -m 700 ~/tf-offline
+cd ~/tf-offline
+python3 -I /media/release/deploy/ca/rotate.py offline-init
+sha256sum signing.pem
+```
+
+2. 将 signing.pem 原样复制到主机。用电话或现场核验离线签名机的摘要。此处指纹是整个公钥文件的 SHA-256，不是根证书指纹。以下操作只允许首次固定，工具不会接受网页更换公钥。
+
+```bash
+sudo trustforge-ca pin ./signing.pem
+sudo trustforge-ca status
+```
+
+3. 初次安装的旧 step-ca 根私钥可能仍在原主机。新轮换根仅在离线机生成。按原 CA 的保管流程安全归档旧密钥，升级不会自动销毁旧根或旧备份。丢失独立签名密钥时从离线备份恢复，怀疑泄露时立即停用分发，隔离并通过可信设备管理渠道重新建立信任，禁止通过旧密钥自动替换新公钥。
+
+### 终端接入
+
+管理员在统一工作台「CA 管理中心 → 登记设备」为每台机器下载一个 config.json。它含一次展示的设备凭据，不能在多台终端共用。网页下载的程序及脚本须同经过校验的发布包 deploy/ca 目录逐字节核对，客户端签名公钥 SHA-256 必须独立比对。浏览器可能给重复下载的文件改名。将文件放在管理员独占的临时目录中。安装后移除下载目录里的凭据副本。
+
+- Windows x64 准备 trustforge-agent.exe、install-windows.ps1、config.json 和 signing.pem。使用管理员 PowerShell 执行，遵循组织脚本执行和签名策略。计划任务以 SYSTEM 运行，向本机受信任根存储添加证书。首次安装前确保没有同名的未知目录或任务。
+- Ubuntu/Debian x64 需 systemd、openssl 和 ca-certificates。准备 trustforge-agent、install-linux.sh、config.json 和 signing.pem。Agent 将根写入 /usr/local/share/ca-certificates 并刷新系统信任库。
+- 首次在线拉取依赖已受信的工作台 HTTPS。新设备尚未信任旧根时先按 CA 门户说明安装并独立核对，或导入已获批准的签名包。独立 Java、浏览器、容器和应用内信任库需要另行验证。设备凭据仅能取包和报告本机状态，回报属于客户端自报，不能证明所有应用都已信任。
+
+```powershell
+.\install-windows.ps1
+Get-ScheduledTaskInfo -TaskName TrustForgeAgent
+```
+
+```bash
+sudo bash install-linux.sh
+sudo systemctl status trustforge-agent.timer --no-pager
+sudo journalctl -u trustforge-agent -n 20 --no-pager
+```
+
+客户端启动和每 6 小时检查一次，失败约 15 分钟重试。Windows 每次定时触发最多重试 24 次。网页列出每台设备的最后回报和安装指纹。丢失设备或凭据时由两名管理员分别在同一设备点击「注销」并确认，凭据作废，已安装根保留。重新登记时重新下载配置。禁止为了凑足覆盖率注销仍在使用的设备。
+
+### 一次轮换的操作顺序
+
+1. 到期自动触发或点击「生成签名请求」。服务器在 /etc/trustforge/rotation 下保留加密中间私钥。下载 request.json 到离线机，也可从 /etc/trustforge/rotation/request.json 安全导出。在服务器控制台执行 `sudo sha256sum /etc/trustforge/rotation/request.json` 核对请求。生成请求不改变签发服务。
+2. 在离线目录签名。先归档之前的 update.json。reuse 为 true 时使用已归档且匹配当前指纹的 root.crt 和 root.key 续签中间 CA。首次轮换或需要新根时先将旧 root.crt 和 root.key 成对移入加密归档，保留 signing.key。新根有效期 7300 天，中间证书最长 1825 天。同一签名密钥只服务一套平台。不要对同一代签署多份互相冲突的包。
+
+```bash
+cd ~/tf-offline
+python3 -I /media/release/deploy/ca/rotate.py sign ./request.json
+sha256sum update.json
+```
+
+3. 仅带回 update.json。在主机执行 `sudo trustforge-ca stage ./update.json`。独立核对离线机、服务器与界面上的候选根和签名包 SHA-256。两位管理员分别点击「审批分发」。签名包经签名、当前根、代次、中间密钥及期限验证后，下次巡检自动发布。保留该已批准的包作为离线应急介质。未分发前可以执行 `sudo trustforge-ca cancel` 放弃申请。
+4. 新旧根并行信任。检查所有纳管设备，包括平台和业务服务器的相互 HTTPS 信任，清点未纳管设备。至少一台登记设备，且全部在分发后 24 小时内回报当前代次与正确指纹才允许切换。可执行 `sudo systemctl start trustforge-agent` 或 `Start-ScheduledTask TrustForgeAgent` 立即检查。
+5. 在维护窗口，两人分别点击「审批切换」。每一阶段要求 24 小时内不同账号复核，第二票后巡检程序在 10 分钟内复核并执行，超时重新审批。系统备份旧材料、切换 step-ca、刷新系统信任和 CA 门户并检查健康与 ACME 目录。健康检查失败会尝试恢复旧材料。执行失败请检查日志并重新审批。系统不会主动删除旧根，也不会同时重签所有站点。
+6. 用测试域名签发证书，在已更新的 Windows、Linux 验证 HTTPS，随后分批更新工作台、身份平台、邮件和文件服务。通过「证书健康检查」检查服务，按签发链核对证书。仅当旧链完全退役才由组织按指纹移除旧根。接近旧根到期时应提前安排重签，不能只等待正常自动续期。完成后重新加密备份。
+
+### 离线应急与恢复
+
+旧根失效导致门户不可访问时，使用此前固定的 signing.pem 和已批准的 update.json。核对离线介质文件摘要，在已安装 Agent 的设备本地执行。签名不符、证书链无效、过期或回退的包会被拒绝。不得重置本机 state.json 来跳过版本检查。
+
+```powershell
+& "$env:ProgramData\TrustForgeAgent\trustforge-agent.exe" import .\update.json
+Start-ScheduledTask TrustForgeAgent
+```
+
+```bash
+sudo /usr/local/sbin/trustforge-agent import ./update.json
+sudo systemctl start trustforge-agent
+```
+
+本机导入不需要网络。若门户叶证书也已失效，在主机按本文的应急 TLS 恢复流程重签并验证。若新签发链异常且旧链仍有效，在下一次生成请求前用 `sudo trustforge-ca rollback` 并输入 ROLLBACK，恢复最近一次切换前的签发材料。该命令不会撤销新签证书或从终端删除已信任的根。若旧链也已到期，不要回滚到过期链。没有已批准的签名包时，使用加密备份在隔离主机恢复平台并完成双人审批，避免绕过审批。灾备恢复后从原版安装包重新运行 `sudo bash deploy/ca/setup.sh` 并核对版本、签名公钥、设备清单与最近的审批。若恢复点落后于终端，先恢复最新代次的可信状态并核对离线签名记录。
+
+## v0.3.0 一体机使用与升级
 
 ### 首次安装与旧版升级后的管理员交接
 
@@ -144,7 +236,7 @@ DRILL
 
 恢复工具不会自动覆盖生产数据。接管时停用恢复机上的定时器和业务服务，按第 3 节还原正式库，核对原数据库角色口令。比对恢复树中的 etc、var、opt、usr 与目标机，逐项恢复业务目录、属主、权限和符号链接。先审核 systemd、sudoers 和可执行文件，禁止整体覆盖系统根目录。核验 CA 指纹、吊销记录、身份与权限差异，按 VMware 操作卡验收后再切换。完成演练后按组织要求安全清除明文副本。
 
-## v0.2.1 日常 DNS 管理与高级控制台
+## v0.3.0 日常 DNS 管理与高级控制台
 
 ### 新版 DNS 工作台
 
@@ -209,7 +301,7 @@ sudo nginx -t
 
 预期主机解析至 10.0.0.11，5380 只监听本机，状态包含 ssoEnabled=true，登录返回 302。还须用浏览器完成回调验收。只需重新核对组映射和登录跳转时，可执行 `sudo python3 /opt/trustforge/deploy/bare-metal/connect-dns-sso.py TF-DNS-Readers`。
 
-## v0.2.1 统一工作台 · Workspace
+## v0.3.0 统一工作台 · Workspace
 
 新装和升级均使用下节的 Linux 包。请使用 v0.2.0 归档及匹配的校验文件。安装完成后使用内网 DNS、Keycloak、step-ca 和本地静态资源，不访问外网。域名示例按实际主域名替换。
 
@@ -252,14 +344,14 @@ sudo sha256sum /var/www/trustforge-ca/root.cer
 
 ### 现有服务器离线升级
 
-适用已安装 90 天续期修复的 v0.1.1 、v0.1.2、v0.1.3、v0.1.4、v0.1.5 及 v0.2.0 本地一体机。先备份系统，确认本机 Keycloak、平台操作员凭据、SSH 部署助手、step-ca、DNS 及 API 可用，没有运行中的证书任务。将 Linux 包与同版校验文件复制到主机家目录，在维护窗口执行。API 和 DNS 会短暂重启，需重新登录。
+适用已安装 90 天续期修复的 v0.1.1 、v0.1.2、v0.1.3、v0.1.4、v0.1.5、v0.2.0 及 v0.2.1 本地一体机。先备份系统，确认本机 Keycloak、平台操作员凭据、SSH 部署助手、step-ca、DNS 及 API 可用，没有运行中的证书任务。将 Linux 包与同版校验文件复制到主机家目录，在维护窗口执行。API 和 DNS 会短暂重启，需重新登录。
 
 ```bash
 cd ~
-sha256sum -c trustforge-0.2.1-linux.tar.gz.sha256 &&
+sha256sum -c trustforge-0.3.0-linux.tar.gz.sha256 &&
 update=$(mktemp -d "$HOME/trustforge-update.XXXXXXXX") &&
-tar -xzf trustforge-0.2.1-linux.tar.gz -C "$update" &&
-cd "$update/trustforge-0.2.1-linux" &&
+tar -xzf trustforge-0.3.0-linux.tar.gz -C "$update" &&
+cd "$update/trustforge-0.3.0-linux" &&
 sudo bash deploy/upgrade-ca.sh
 ```
 
