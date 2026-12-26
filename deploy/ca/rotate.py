@@ -94,16 +94,35 @@ def unb64(s):
     return base64.b64decode(s,validate=True)
 
 
-def protect():
-    secret=getpass.getpass('New offline key password (16+ characters): ')
-    require(len(secret)>=16 and secret==getpass.getpass('Repeat: '),'Invalid password')
-    return ser.BestAvailableEncryption(secret.encode())
+def protect(label):
+    for _ in range(3):
+        secret=getpass.getpass(f'设置{label}密码（至少 16 个字符） / New {label} password: ')
+        if len(secret)<16:
+            print('密码太短，至少需要 16 个字符。 / Password too short.',file=sys.stderr)
+        elif len(secret.encode())>1023:
+            print('密码超过 1023 字节。 / Password too long.',file=sys.stderr)
+        elif secret!=getpass.getpass('再次输入密码 / Repeat: '):
+            print('两次密码不一致，请重新设置。 / Passwords do not match.',file=sys.stderr)
+        else:
+            return ser.BestAvailableEncryption(secret.encode())
+    raise SystemExit('已取消，未写入新私钥。 / Cancelled. No new private key was written.')
+
+
+def unlock(path,label):
+    data=path.read_bytes()
+    for _ in range(3):
+        secret=getpass.getpass(f'输入{label}密码 / {label} password: ')
+        try:
+            return ser.load_pem_private_key(data,secret.encode())
+        except (ValueError,TypeError):
+            print('无法解锁，请检查密码和密钥文件。 / Check password and key file.',file=sys.stderr)
+    raise SystemExit('签名已取消。 / Signing cancelled.')
 
 
 def offline_init():
     require(not Path('signing.key').exists() and not Path('signing.pem').exists(),'Use an empty offline directory')
     key=rsa.generate_private_key(public_exponent=65537,key_size=3072)
-    write(Path('signing.key'),key.private_bytes(PEM,ser.PrivateFormat.PKCS8,protect()))
+    write(Path('signing.key'),key.private_bytes(PEM,ser.PrivateFormat.PKCS8,protect('签名私钥 (signing.key)')))
     write(Path('signing.pem'),public(key),0o644)
     print('Signing PEM SHA256:',fp(public(key)))
 
@@ -132,17 +151,17 @@ def sign(path):
     require(not Path('update.json').exists(),'Move old update.json first')
     seq=req['sequence']
     require(type(seq)==int and seq>0,'Invalid sequence')
-    signer=ser.load_pem_private_key(Path('signing.key').read_bytes(),getpass.getpass('Signing key password: ').encode())
+    signer=unlock(Path('signing.key'),'签名私钥 (signing.key)')
     if req.get('reuse'):
         ca=cert(Path('root.crt'))
         require(fingerprint(ca)==req['previous'] and days(ca)>365,'Wrong offline root or rotation due')
-        rootkey=ser.load_pem_private_key(Path('root.key').read_bytes(),getpass.getpass('Root password: ').encode())
+        rootkey=unlock(Path('root.key'),'根 CA 私钥 (root.key)')
         require(public(rootkey)==public(ca),'Root key mismatch')
     else:
         require(not Path('root.key').exists() and not Path('root.crt').exists(),'Archive previous offline root first')
         rootkey=ec.generate_private_key(ec.SECP384R1())
         ca=authority('TrustForge Root '+str(seq),rootkey.public_key(),None,rootkey,20,1)
-        write(Path('root.key'),rootkey.private_bytes(PEM,ser.PrivateFormat.PKCS8,protect()))
+        write(Path('root.key'),rootkey.private_bytes(PEM,ser.PrivateFormat.PKCS8,protect('根 CA 私钥 (root.key)')))
         write(Path('root.crt'),ca.public_bytes(PEM),0o644)
     issuer=authority('TrustForge Issuing CA '+str(seq),csr.public_key(),ca,rootkey,5,0)
     payload=encode(dict(sequence=seq,root=b64(ca.public_bytes(DER)),intermediate=b64(issuer.public_bytes(DER)),
@@ -404,4 +423,11 @@ def main():
 
 
 if __name__=='__main__':
-    main()
+    try:
+        main()
+    except (KeyboardInterrupt,EOFError):
+        sys.exit('\n操作已中止。 / Cancelled.')
+    except FileNotFoundError as exc:
+        sys.exit(f'找不到文件 / File not found: {exc.filename}')
+    except ValueError as exc:
+        sys.exit(f'操作失败 / Error: {exc}')

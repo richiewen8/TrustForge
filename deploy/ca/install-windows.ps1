@@ -1,6 +1,7 @@
 #Requires -RunAsAdministrator
+param([string]$EnrollmentDirectory = $PSScriptRoot)
 $ErrorActionPreference = 'Stop'
-Set-Location -LiteralPath $PSScriptRoot
+Set-Location -LiteralPath $EnrollmentDirectory
 $pin = Read-Host 'Offline signing PEM SHA256'
 if ((Get-FileHash .\signing.pem -Algorithm SHA256).Hash -ne $pin) { throw 'Signing key mismatch' }
 $config = Get-Content .\config.json -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -17,10 +18,23 @@ if (Test-Path -LiteralPath $dir) {
 if ($LASTEXITCODE) { throw 'ACL setup failed' }
 & icacls.exe $dir /setowner '*S-1-5-32-544' | Out-Null
 if ($LASTEXITCODE) { throw 'Owner setup failed' }
-Copy-Item -LiteralPath '.\trustforge-agent.exe','.\config.json','.\signing.pem' -Destination $dir -Force
-$action = New-ScheduledTaskAction -Execute "$dir\trustforge-agent.exe"
+if ((Get-Item .).FullName -ne $dir) {
+    Copy-Item -LiteralPath '.\config.json','.\signing.pem' -Destination $dir -Force
+    if (Test-Path .\network.json) { Copy-Item .\network.json -Destination $dir -Force }
+}
+$exe = Join-Path $PSScriptRoot 'trustforge-agent.exe'
+if ($PSScriptRoot -ne "$env:ProgramFiles\TrustForge Endpoint") {
+    Copy-Item -LiteralPath $exe -Destination $dir -Force
+    $exe = "$dir\trustforge-agent.exe"
+}
+$action = New-ScheduledTaskAction -Execute $exe
 $boot = New-ScheduledTaskTrigger -AtStartup
 $timer = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Hours 6)
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -RestartCount 24 -RestartInterval (New-TimeSpan -Minutes 15) -MultipleInstances IgnoreNew
 Register-ScheduledTask -TaskName TrustForgeAgent -Action $action -Trigger $boot,$timer -Settings $settings -User SYSTEM -RunLevel Highest -Force | Out-Null
+$net = New-ScheduledTaskAction -Execute $exe -Argument 'network'
+$minute = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1)
+$options = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 2)
+Register-ScheduledTask -TaskName TrustForgeNetwork -Action $net -Trigger $boot,$minute -Settings $options -User SYSTEM -RunLevel Highest -Force | Out-Null
+Start-ScheduledTask -TaskName TrustForgeNetwork
 Start-ScheduledTask -TaskName TrustForgeAgent

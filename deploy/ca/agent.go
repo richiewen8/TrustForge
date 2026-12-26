@@ -138,6 +138,14 @@ func run() error {
 	if e != nil || digest(key) != strings.ToLower(cfg.Pin) {
 		return errors.New("signing pin mismatch")
 	}
+	if len(os.Args) == 2 {
+		switch os.Args[1] {
+		case "network", "diagnose", "restore":
+			return network(dir, cfg, os.Args[1])
+		default:
+			return errors.New("expected network, diagnose, restore or import FILE")
+		}
+	}
 	file := filepath.Join(dir, "state.json")
 	var prev State
 	if data, e = os.ReadFile(file); e == nil {

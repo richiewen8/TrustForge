@@ -15,7 +15,7 @@ window.TFWorkspace = (() => {
    links.push('home','cert','ca','renew','server');
    if(has('PlatformAdmin'))links.push('dns','users');
    links.push('health','alerts','jobs','audit');
-   if(has('PlatformAdmin'))links.push('recovery');
+   if(has('PlatformAdmin'))links.push('endpoints','recovery');
   }
   return links;
  }
@@ -31,7 +31,7 @@ window.TFWorkspace = (() => {
  }
  const names={desk:'Workspace',profile:'My account',home:'Operations',cert:'Certificates',ca:'Certificate authority',
   renew:'Renewal',server:'Servers',dns:'DNS management',users:'Identity & access',health:'Certificate health',
-  alerts:'Alerts',jobs:'Jobs',audit:'Audit',recovery:'Disaster recovery'};
+  alerts:'Alerts',jobs:'Jobs',audit:'Audit',endpoints:'Endpoint management',recovery:'Disaster recovery'};
  function navTitle(k){return t(k==='home'?'运维概览':pages[k][0],names[k])}
  function labels(){
   document.documentElement.lang=language;

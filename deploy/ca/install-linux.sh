@@ -11,7 +11,10 @@ install -d -m 0700 /etc/trustforge-agent
 if [[ -f /etc/trustforge-agent/signing.pem ]]; then
     cmp signing.pem /etc/trustforge-agent/signing.pem
 fi
-install -m 0600 config.json signing.pem /etc/trustforge-agent/
+if [[ $PWD != /etc/trustforge-agent ]]; then
+    install -m 0600 config.json signing.pem /etc/trustforge-agent/
+    if [[ -f network.json ]]; then install -m 0600 network.json /etc/trustforge-agent/; fi
+fi
 install -m 0755 trustforge-agent /usr/local/sbin/trustforge-agent
 cat >/etc/systemd/system/trustforge-agent.service <<'EOF'
 [Unit]
@@ -35,6 +38,25 @@ RandomizedDelaySec=120
 [Install]
 WantedBy=timers.target
 EOF
+cat >/etc/systemd/system/trustforge-network.service <<'EOF'
+[Unit]
+Description=TrustForge VPN DNS and endpoint diagnostics
+After=systemd-resolved.service
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/trustforge-agent network
+PrivateTmp=true
+ProtectHome=true
+EOF
+cat >/etc/systemd/system/trustforge-network.timer <<'EOF'
+[Timer]
+OnBootSec=10s
+OnUnitActiveSec=60s
+AccuracySec=3s
+[Install]
+WantedBy=timers.target
+EOF
 systemctl daemon-reload
+systemctl enable --now trustforge-network.timer
 systemctl enable --now trustforge-agent.timer
 systemctl start trustforge-agent.service

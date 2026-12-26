@@ -20,7 +20,10 @@ internal static class CaLifecycle
     static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     internal sealed record AgentReport(string Status, string Fingerprint, long Sequence);
     internal sealed record Command(string Action, string Value);
-    sealed record Device(string Name, string Key, string Status="new", string Fingerprint="", long Sequence=0, long Seen=0);
+    internal sealed record NetworkReport(string OS, string Mode, bool Primary, bool Secondary, bool System, bool HTTPS, string Ticket);
+    sealed record Device(string Name, string Key, string Status="new", string Fingerprint="", long Sequence=0, long Seen=0,
+        NetworkReport? Network=null, long Heartbeat=0, string Pending="", long Requested=0,
+        NetworkReport? Diagnostic=null, long Tested=0);
     sealed record Vote(string Subject, string User, string Proposal, long At, bool Complete);
     sealed class Registry
     {
@@ -34,7 +37,7 @@ internal static class CaLifecycle
         string? path=name switch
         {
             "signing.pem" or "update.json" or "request.json" => Base+name,
-            "trustforge-agent" or "trustforge-agent.exe" or "install-windows.ps1" or "install-linux.sh" =>
+            "TrustForgeEndpoint.msi" or "trustforge-agent" or "trustforge-agent.exe" or "install-windows.ps1" or "install-linux.sh" =>
                 "/opt/trustforge/deploy/ca/"+name,
             _ => null
         };
@@ -69,7 +72,7 @@ internal static class CaLifecycle
             var data=Load();
             bool rollout=state.GetProperty("phase").GetString()=="activate";
             return Results.Ok(new { available=true, state, proposal=Proposal(state),
-                devices=data.Devices.Select(d=>new {d.Name,d.Status,d.Fingerprint,d.Sequence,d.Seen,
+                devices=data.Devices.Select(d=>new {d.Name,d.Status,d.Fingerprint,d.Sequence,d.Seen,d.Network,d.Heartbeat,d.Diagnostic,d.Tested,pending=d.Pending!="" && Now-d.Requested<900,
                     id=Hash(Encoding.ASCII.GetBytes(d.Key)),ready=rollout && Ready(d,state)}).ToArray(),
                 history=data.History.TakeLast(20).Reverse().ToArray() });
         }
@@ -87,8 +90,20 @@ internal static class CaLifecycle
             var data=Load();
             var phase=state.GetProperty("phase").GetString();
             var proposal=Proposal(state);
-            bool queued=File.Exists(Base+"queue/"+proposal);
             var log=logs.CreateLogger("CaLifecycle");
+            if(input.Action=="diagnose")
+            {
+                int index=data.Devices.FindIndex(d=>Hash(Encoding.ASCII.GetBytes(d.Key))==input.Value);
+                if(index<0) return Results.NotFound();
+                var device=data.Devices[index];
+                if(device.Pending!="" && Now-device.Requested<900) return Results.Conflict(new {error="诊断已排队"});
+                data.Devices[index]=device with { Pending=Guid.NewGuid().ToString("N"),Requested=Now };
+                Save(data);
+                log.LogInformation("Endpoint diagnostic requested by {Subject} for {Id}",sub,input.Value);
+                return Results.Ok(new {queued=true});
+            }
+            bool queued=File.Exists(Base+"queue/"+proposal);
+
             if (input.Action=="enroll")
             {
                 if (queued || string.IsNullOrWhiteSpace(input.Value) || input.Value.Length>80 ||
@@ -133,6 +148,42 @@ internal static class CaLifecycle
                 using var marker=File.Open(Base+"queue/"+proposal,FileMode.CreateNew,FileAccess.Write);
             }
             return Results.Ok(new {queued=second});
+        }
+    }
+
+    // This heartbeat never updates the certificate receipt or its freshness.
+    internal static IResult Network(NetworkReport input,HttpRequest request,HttpResponse response)
+    {
+        string header=request.Headers.Authorization.ToString();
+        if(header.Length!=71 || !header.StartsWith("Device ",StringComparison.Ordinal)) return Results.Unauthorized();
+        if(input.OS is not ("windows" or "linux") ||
+           input.Mode is not ("primary" or "secondary" or "unreachable" or "conflict" or "disabled" or "offline") ||
+           input.Ticket is null || input.Ticket.Length>32) return Results.BadRequest();
+        string key=Hash(Encoding.ASCII.GetBytes(header[7..]));
+        lock(Gate)
+        {
+            var data=Load();
+            int i=data.Devices.FindIndex(d=>d.Key==key);
+            if(i<0) return Results.Unauthorized();
+            var device=data.Devices[i];
+            if(input.Ticket!="")
+            {
+                if(input.Ticket!=device.Pending || Now-device.Requested>=900) return Results.Conflict();
+                device=device with { Diagnostic=input with {Ticket=""},Tested=Now,Pending="" };
+            }
+            if(device.Pending!="" && Now-device.Requested<900)
+            {
+                response.Headers["X-TrustForge-Diagnostic"]=device.Pending;
+                response.Headers.CacheControl="no-store";
+                return Results.StatusCode(202);
+            }
+            if(input.Ticket!="" || Now-device.Heartbeat>=240 || device.Network?.Mode!=input.Mode ||
+                device.Network?.Primary!=input.Primary || device.Network?.Secondary!=input.Secondary)
+            {
+                data.Devices[i]=device with { Network=input with {Ticket=""},Heartbeat=Now };
+                Save(data);
+            }
+            return Results.NoContent();
         }
     }
 

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+ <Product Id="*" Name="TrustForge Endpoint" Language="1033" Version="$(var.Version)" Manufacturer="TrustForge" UpgradeCode="89F873C8-AB72-45D2-9153-2CAD94186A5A">
+  <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine"/>
+  <MajorUpgrade DowngradeErrorMessage="A newer TrustForge Endpoint is already installed."/>
+  <Media Id="1" Cabinet="endpoint.cab" EmbedCab="yes"/>
+  <Directory Id="TARGETDIR" Name="SourceDir">
+   <Directory Id="ProgramFiles64Folder">
+    <Directory Id="INSTALLDIR" Name="TrustForge Endpoint">
+     <Component Id="Binary" Guid="02BA5B76-079C-4F74-AED2-1BA33419AD94" Win64="yes">
+      <File Id="Agent" Source="trustforge-agent.exe" KeyPath="yes"/>
+     </Component>
+     <Component Id="Enrollment" Guid="D8CF2104-B61C-4558-8CA2-1035C3AE7C22" Win64="yes">
+      <File Id="Setup" Source="install-windows.ps1" KeyPath="yes"/>
+     </Component>
+    </Directory>
+   </Directory>
+  </Directory>
+  <Feature Id="Endpoint" Title="TrustForge Endpoint" Level="1">
+   <ComponentRef Id="Binary"/><ComponentRef Id="Enrollment"/>
+  </Feature>
+ </Product>
+</Wix>

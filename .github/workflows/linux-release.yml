@@ -161,6 +161,9 @@ jobs:
           find "$publish" -maxdepth 1 -name 'TrustForge.dll' -printf 'extracted %p\n' | grep . ||
             { echo "::error::no TrustForge.dll in the build stage output"; exit 1; }
 
+      - name: Install offline MSI build tools
+        run: sudo apt-get -qq update && sudo apt-get -qq -y install wixl msitools
+
       - name: Assemble the release assets
         run: |
           cd TrustForge
@@ -260,9 +263,18 @@ jobs:
             export FIXTURE="$RUNNER_TEMP/rotation-test"
             mkdir -p "$FIXTURE"
             /usr/bin/python3 -B dev/test_ca_rotation.py "$FIXTURE"
-            go test deploy/ca/agent.go deploy/ca/agent_test.go
+            go test deploy/ca/agent.go deploy/ca/network.go deploy/ca/agent_test.go
             test -x "$TF_UNPACKED/deploy/ca/trustforge-agent"
             test -s "$TF_UNPACKED/deploy/ca/trustforge-agent.exe"
+            dir="$TF_UNPACKED/deploy/ca"
+            msi="TrustForgeEndpoint-$TF_VERSION-x64.msi"
+            cp "$dir/TrustForgeEndpoint.msi" "$TF_ASSETS/$msi"
+            (cd "$TF_ASSETS" && sha256sum "$msi" >"$msi.sha256")
+            mkdir -p "$RUNNER_TEMP/msi"
+            msiextract -C "$RUNNER_TEMP/msi" "$dir/TrustForgeEndpoint.msi"
+            for file in install-windows.ps1 trustforge-agent.exe; do
+              cmp "$dir/$file" "$(find "$RUNNER_TEMP/msi" -name "$file" -print -quit)"
+            done
             cmp deploy/ca/rotate.py "$TF_UNPACKED/deploy/ca/rotate.py"
             bash -n deploy/ca/setup.sh
             bash -n deploy/ca/install-linux.sh
@@ -417,8 +429,45 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  publish:
+  windows:
     needs: verify
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-assets
+          path: assets
+      - name: Install, enroll, migrate and remove the x64 package
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $msi = (Get-Item assets\*.msi).FullName
+          $setup = "$env:ProgramFiles\TrustForge Endpoint\install-windows.ps1"
+          $dir = "$env:ProgramData\TrustForgeAgent"
+          $p = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /qn /norestart" -Wait -PassThru -WindowStyle Hidden
+          if ($p.ExitCode) { throw "Install failed $($p.ExitCode)" }
+          $stage = Join-Path $env:RUNNER_TEMP 'enrollment'
+          New-Item -ItemType Directory $stage | Out-Null
+          Set-Content "$stage\signing.pem" 'CI fixture'
+          $pin = (Get-FileHash "$stage\signing.pem").Hash
+          @{portal='https://127.0.0.1:1';token=('a'*64);pin=$pin} | ConvertTo-Json | Set-Content "$stage\config.json" -Encoding UTF8
+          function Read-Host { return $pin }
+          & $setup -EnrollmentDirectory $stage
+          Set-Content "$dir\state.json" 'sentinel'
+          & $setup -EnrollmentDirectory $dir
+          if ((Get-Content "$dir\state.json") -ne 'sentinel') { throw 'Lost certificate state' }
+          foreach ($name in 'TrustForgeAgent','TrustForgeNetwork') {
+            $task = Get-ScheduledTask -TaskName $name
+            if (!(Test-Path $task.Actions[0].Execute)) { throw 'Missing executable' }
+            Stop-ScheduledTask -TaskName $name
+            Unregister-ScheduledTask -TaskName $name -Confirm:$false
+          }
+          $p = Start-Process msiexec.exe -ArgumentList "/x `"$msi`" /qn /norestart" -Wait -PassThru -WindowStyle Hidden
+          if ($p.ExitCode -or (Test-Path $setup)) { throw 'Uninstall failed' }
+
+  publish:
+    needs: [verify, windows]
     if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-26.04
     timeout-minutes: 15
@@ -446,10 +495,10 @@ jobs:
       - name: Re-verify what verify verified
         run: |
           cd assets
-          [[ $(find . -maxdepth 1 -type f | wc -l) -eq 5 ]] ||
-            { echo "::error::expected 5 assets in the artifact"; ls -l; exit 1; }
+          [[ $(find . -maxdepth 1 -type f | wc -l) -eq 7 ]] ||
+            { echo "::error::expected 7 assets in the artifact"; ls -l; exit 1; }
           sha256sum -c "trustforge-$TF_VERSION-linux.tar.gz.sha256" \
-                       "trustforge-$TF_VERSION-source.tar.gz.sha256"
+                       "trustforge-$TF_VERSION-source.tar.gz.sha256" "TrustForgeEndpoint-$TF_VERSION-x64.msi.sha256"
 
       - name: Publish, then prove the published bytes round-trip
         run: |
@@ -465,7 +514,7 @@ jobs:
           if gh release view "$tag" >/dev/null 2>&1; then
             existing=1
             count=$(gh release view "$tag" --json assets --jq '.assets | length')
-            [[ $count -eq 5 ]] || { echo "::error::existing release has $count assets, expected 5"; exit 1; }
+            [[ $count -eq 7 ]] || { echo "::error::existing release has $count assets, expected 7"; exit 1; }
           else
             gh release create "$tag" --draft --title "TrustForge $tag" --notes-file "$notes" "${prerelease[@]}"
           fi
@@ -476,9 +525,9 @@ jobs:
           gh release download "$tag" --dir "$RUNNER_TEMP/roundtrip"
           (cd "$RUNNER_TEMP/roundtrip" &&
             sha256sum -c "trustforge-$TF_VERSION-linux.tar.gz.sha256" \
-                         "trustforge-$TF_VERSION-source.tar.gz.sha256")
+                         "trustforge-$TF_VERSION-source.tar.gz.sha256" "TrustForgeEndpoint-$TF_VERSION-x64.msi.sha256")
           count=$(gh release view "$tag" --json assets --jq '.assets | length')
-          [[ $count -eq 5 ]] || { echo "::error::release carries $count assets, expected 5"; exit 1; }
+          [[ $count -eq 7 ]] || { echo "::error::release carries $count assets, expected 7"; exit 1; }
           if [[ $existing -eq 1 ]]; then
             gh release edit "$tag" --notes-file "$notes"
           else

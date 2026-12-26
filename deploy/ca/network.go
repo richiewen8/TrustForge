@@ -1,0 +1,353 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+)
+
+// The local administrator, never a device response, selects the trusted tunnel and servers.
+type Policy struct {
+	Interface string
+	CIDR      string
+	Domain    string
+	Primary   string
+	Secondary string
+	PortalIP  string
+}
+type Binding struct {
+	Policy
+	Index  int
+	Server string
+}
+type Report struct {
+	OS                                string
+	Mode                              string
+	Primary, Secondary, System, HTTPS bool
+	Ticket                            string
+}
+
+func validPolicy(p Policy, host string) bool {
+	prefix, e := netip.ParsePrefix(p.CIDR)
+	if e != nil || !prefix.Addr().Is4() || prefix.Bits() < 8 || prefix != prefix.Masked() || p.Interface == "" || len(p.Interface) > 128 || strings.ContainsAny(p.Interface, "\x00\r\n") {
+		return false
+	}
+	if p.Domain != strings.ToLower(p.Domain) || !strings.Contains(p.Domain, ".") || !strings.HasSuffix(strings.ToLower(host), "."+p.Domain) {
+		return false
+	}
+	for _, part := range strings.Split(p.Domain, ".") {
+		if len(part) == 0 || len(part) > 63 || part[0] == '-' || part[len(part)-1] == '-' || strings.Trim(part, "abcdefghijklmnopqrstuvwxyz0123456789-") != "" {
+			return false
+		}
+	}
+	for _, ip := range []string{p.Primary, p.Secondary, p.PortalIP} {
+		a, err := netip.ParseAddr(ip)
+		if err != nil || !a.Is4() || !a.IsGlobalUnicast() {
+			return false
+		}
+	}
+	return p.Primary != p.Secondary
+}
+func matchTunnel(p Policy, iface net.Interface, addresses []net.Addr) bool {
+	if iface.Name != p.Interface || iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+		return false
+	}
+	prefix, _ := netip.ParsePrefix(p.CIDR)
+	for _, addr := range addresses {
+		a, e := netip.ParsePrefix(addr.String())
+		if e == nil && prefix.Contains(a.Addr()) {
+			return true
+		}
+	}
+	return false
+}
+func resolves(host, expected, server string, link *net.Interface) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 2300*time.Millisecond)
+	defer cancel()
+	r := net.DefaultResolver
+	if server != "" {
+		r = &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			c, e := (&net.Dialer{}).DialContext(ctx, network, net.JoinHostPort(server, "53"))
+			if e != nil {
+				return nil, e
+			}
+			local, _, _ := net.SplitHostPort(c.LocalAddr().String())
+			addrs, _ := link.Addrs()
+			for _, addr := range addrs {
+				if strings.Split(addr.String(), "/")[0] == local {
+					return c, nil
+				}
+			}
+			c.Close()
+			return nil, errors.New("DNS route outside VPN")
+		}}
+	}
+	ips, _ := r.LookupHost(ctx, host+".")
+	for _, ip := range ips {
+		if ip == expected || expected == "" {
+			return true
+		}
+	}
+	return false
+}
+
+//go:embed nrpt.ps1
+var nrpt string
+
+func configure(b Binding, remove bool) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if runtime.GOOS == "windows" {
+		ps := filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+		cmd := exec.CommandContext(ctx, ps, "-NoProfile", "-NonInteractive", "-Command", nrpt)
+		server := b.Server
+		if remove {
+			server = ""
+		}
+		cmd.Env = append(os.Environ(), "TF_ZONE="+b.Domain, "TF_DNS="+server)
+		cmd.Stderr = os.Stderr
+		return cmd.Run()
+	}
+	iface, e := net.InterfaceByIndex(b.Index)
+	if e != nil || iface.Name != b.Interface {
+		if remove {
+			return nil
+		}
+		return errors.New("link changed")
+	}
+	link := fmt.Sprint(b.Index)
+	run := func(args ...string) (string, error) {
+		cmd := exec.CommandContext(ctx, "/usr/bin/resolvectl", args...)
+		cmd.Env = append(os.Environ(), "LC_ALL=C")
+		out, e := cmd.Output()
+		_, value, _ := strings.Cut(string(out), ":")
+		return strings.TrimSpace(value), e
+	}
+	dns, e := run("dns", link)
+	if e != nil {
+		return e
+	}
+	zone, e := run("domain", link)
+	if e != nil {
+		return e
+	}
+	if remove && dns == "" && zone == "" {
+		return nil
+	}
+	if (dns != "" && dns != b.Primary && dns != b.Secondary) || (zone != "" && zone != "~"+b.Domain) {
+		return errors.New("VPN DNS changed externally")
+	}
+	if remove {
+		// Clear only our DNS and route-only suffix. Do not revert unrelated link settings.
+		if _, e = run("dns", link, ""); e == nil {
+			_, e = run("domain", link, "")
+		}
+		return e
+	}
+	if zone == "" {
+		if _, e = run("domain", link, "~"+b.Domain); e != nil {
+			return e
+		}
+	}
+	if dns != b.Server {
+		_, e = run("dns", link, b.Server)
+	}
+	return e
+}
+
+type networkOps struct {
+	detect func(Policy) (*net.Interface, error)
+	probe  func(string, string, string, *net.Interface) bool
+	apply  func(Binding, bool) error
+	empty  func(int) error
+}
+
+func detect(p Policy) (*net.Interface, error) {
+	ifaces, e := net.Interfaces()
+	if e != nil {
+		return nil, e
+	}
+	for _, i := range ifaces {
+		if i.Name != p.Interface {
+			continue
+		}
+		addrs, e := i.Addrs()
+		if e != nil {
+			return nil, e
+		}
+		if matchTunnel(p, i, addrs) {
+			return &i, nil
+		}
+	}
+	return nil, nil
+}
+
+func empty(index int) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	for _, field := range []string{"dns", "domain"} {
+		out, e := exec.Command("/usr/bin/resolvectl", field, fmt.Sprint(index)).Output()
+		_, s, ok := strings.Cut(string(out), ":")
+		if e != nil || !ok || strings.TrimSpace(s) != "" {
+			return errors.New("need an unmanaged DNS link and systemd-resolved")
+		}
+	}
+	return nil
+}
+
+func (ops networkOps) reconcile(dir string, p Policy, host string, r *Report, disabled bool) error {
+	path := filepath.Join(dir, "binding.json")
+	var old Binding
+	data, err := os.ReadFile(path)
+	exists := err == nil
+	if exists && (json.Unmarshal(data, &old) != nil || !validPolicy(old.Policy, host)) {
+		return errors.New("invalid binding")
+	}
+	if !exists && !os.IsNotExist(err) {
+		return err
+	}
+	var link *net.Interface
+	if !disabled {
+		link, err = ops.detect(p)
+		if err != nil {
+			return err
+		}
+	}
+	if exists && (link == nil || old.Policy != p || old.Index != link.Index) {
+		if err = ops.apply(old, true); err != nil {
+			return err
+		}
+		if err = os.Remove(path); err != nil {
+			return err
+		}
+		exists = false
+	}
+	if link == nil {
+		r.Mode = "offline"
+		if disabled {
+			r.Mode = "disabled"
+		}
+		return nil
+	}
+	r.Primary = ops.probe(host, p.PortalIP, p.Primary, link)
+	r.Secondary = ops.probe(host, p.PortalIP, p.Secondary, link)
+	b := Binding{p, link.Index, p.Primary}
+	r.Mode = "primary"
+	if !r.Primary {
+		if r.Secondary {
+			b.Server = p.Secondary
+			r.Mode = "secondary"
+		} else {
+			r.Mode = "unreachable"
+		}
+	}
+	if !exists {
+		if err = ops.empty(link.Index); err != nil {
+			return err
+		}
+	}
+	if !exists || b != old {
+		data, _ = json.Marshal(b)
+		if err = save(path, data); err != nil {
+			return err
+		}
+	}
+	return ops.apply(b, false)
+}
+
+func network(dir string, cfg Config, action string) error {
+	base, e := url.Parse(cfg.Portal)
+	if e != nil || base.Scheme != "https" || base.Hostname() == "" || base.User != nil || base.RawQuery != "" || base.Fragment != "" || (base.Path != "" && base.Path != "/") {
+		return errors.New("invalid portal")
+	}
+	var p Policy
+	data, e := os.ReadFile(filepath.Join(dir, "network.json"))
+	disabled := os.IsNotExist(e) || action == "restore"
+	if !disabled && (e != nil || json.Unmarshal(data, &p) != nil || !validPolicy(p, base.Hostname())) {
+		if action != "diagnose" {
+			if err := (networkOps{detect, resolves, configure, empty}).reconcile(dir, Policy{}, base.Hostname(), &Report{}, true); err != nil {
+				return err
+			}
+		}
+		return errors.New("invalid network.json")
+	}
+	r := Report{OS: runtime.GOOS}
+	if action != "diagnose" {
+		e = (networkOps{detect, resolves, configure, empty}).reconcile(dir, p, base.Hostname(), &r, disabled)
+		if e != nil {
+			r.Mode = "conflict"
+			fmt.Fprintln(os.Stderr, e)
+		}
+		if action == "restore" {
+			return e
+		}
+	} else {
+		r.Mode = "manual"
+	}
+	client := http.Client{Timeout: 6 * time.Second, Transport: &http.Transport{}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	diagnose := func() {
+		r.System = resolves(base.Hostname(), p.PortalIP, "", nil)
+		resp, err := client.Head("https://" + base.Host + "/")
+		if err == nil {
+			resp.Body.Close()
+			r.HTTPS = true
+		}
+		out, _ := json.Marshal(r)
+		fmt.Println(string(out))
+	}
+	if action == "diagnose" {
+		if !disabled {
+			link, err := net.InterfaceByName(p.Interface)
+			if err == nil {
+				a, _ := link.Addrs()
+				if matchTunnel(p, *link, a) {
+					r.Primary = resolves(base.Hostname(), p.PortalIP, p.Primary, link)
+					r.Secondary = resolves(base.Hostname(), p.PortalIP, p.Secondary, link)
+				}
+			}
+		}
+		diagnose()
+		if !r.System || !r.HTTPS {
+			return errors.New("portal check failed")
+		}
+		return nil
+	}
+	for attempt := 0; attempt < 2; attempt++ {
+		body, _ := json.Marshal(r)
+		req, err := http.NewRequest("POST", "https://"+base.Host+"/api/v1/endpoint", bytes.NewReader(body))
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Device "+cfg.Token)
+		resp, err := client.Do(req)
+		if err != nil {
+			return err
+		}
+		resp.Body.Close()
+		if resp.StatusCode == 204 {
+			return e
+		}
+		ticket := resp.Header.Get("X-TrustForge-Diagnostic")
+		if resp.StatusCode != 202 || len(ticket) != 32 {
+			return fmt.Errorf("endpoint HTTP %d", resp.StatusCode)
+		}
+		r.Ticket = ticket
+		diagnose()
+	}
+	return errors.New("diagnostic pending")
+}

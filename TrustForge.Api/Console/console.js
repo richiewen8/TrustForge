@@ -10,6 +10,7 @@ const pages={
  renew:['自动续期','按服务设置到期前的提前量，关闭后仍可手动申请','M3 11a9 9 0 0 1 16-5l2 3M21 4v5h-5M21 13a9 9 0 0 1-16 5l-2-3M3 20v-5h5'],
  jobs:['签发任务','最近 80 条手动申请与自动续期任务','M7 5H4v16h16V5h-3M8 3h8v4H8zM8 11h8M8 16h6'],
  dns:['DNS 管理','管理授权区域的 A、AAAA、CNAME 和 TXT 记录','M2 12a10 10 0 1 0 20 0 10 10 0 1 0-20 0M2 12h20M12 2q-9 10 0 20 9-10 0-20'],
+ endpoints:['终端管理中心','管理 Windows 与 Linux 设备，查看 VPN 分流和内网连通性','M3 4h18v12H3zM12 16v4M7 20h10'],
  recovery:['备份与灾难恢复','加密备份、NAS 维护窗口与辅助 DNS','M12 3a9 9 0 1 1-9 9M3 4v8h8M12 8v5l3 2'],
  server:['服务器管理','管理 SSH 部署目标与服务，检查连接和部署配置','M3 3h18v7H3zM3 14h18v7H3zM7 6h1M7 17h1'],
  users:['统一身份管理','管理 Keycloak 用户、用户组和应用访问权限','M5 8a4 4 0 1 0 8 0 4 4 0 1 0-8 0M2 21v-2q0-5 7-5t7 5v2M16 4q6 4 0 8M18 15q4 1 4 6']
@@ -170,7 +171,7 @@ function nav(){
   $('#subtitle').textContent=pages[page][1];
   return;
  }
- $('nav').innerHTML=Object.keys(pages).filter(k=>admin||!['dns','users','recovery'].includes(k)).map(k=>
+ $('nav').innerHTML=Object.keys(pages).filter(k=>admin||!['dns','users','endpoints','recovery'].includes(k)).map(k=>
   (k==='cert'?'<small>证书服务</small>':k===(admin?'dns':'server')?'<small>基础设施</small>':'')+
   '<button data-action="go" data-id="'+k+'" class="'+(page===k?'active':'')+'">'+icon(k)+pages[k][0]+'</button>').join('');
  $('#account').textContent=model.name||$('#signin').dataset.user||model.subject;
@@ -193,7 +194,7 @@ async function load(){
  }
  const m=await api('console');if(id!==epoch)return;
  model=m;({services,certificates:certs,jobs}=m.inventory);admin=m.roles.includes('PlatformAdmin');operator=admin||m.roles.includes('CertificateOperator');
- if(!admin&&['users','dns','recovery'].includes(page))page='home';
+ if(!admin&&['users','dns','endpoints','recovery'].includes(page))page='home';
  try{sessionStorage.setItem('trustforge.page',page)}catch{}
  $('#app').hidden=false;$('#login').hidden=true;nav();
  $('#actions').innerHTML='';$('#content').innerHTML='<div class="empty">正在加载…</div>';
@@ -205,7 +206,7 @@ async function load(){
   if(page==='recovery'){
    const result=await api('admin/recovery');if(id!==epoch)return;recovery=result;
   }
-  if(admin&&['ca','alerts'].includes(page)){
+  if(admin&&['ca','alerts','endpoints'].includes(page)){
    const result=await api('admin/ca-lifecycle');if(id!==epoch)return;lifecycle=result;
   }
   if(page==='ca'){
@@ -372,6 +373,27 @@ function recoveryPanel(actions){
  table('定时备份','周期|准备条件|操作',[row(s.hour==null?'已关闭':'每日 '+s.hour+':00（服务器本地时间）','先挂载 NAS 并运行 sudo trustforge-dr init --nas',op('daily')+(s.hour==null?'':op('disable')))])+
  table('DNS 主从同步','主区|辅助机|主 / 从 SOA|最近检查|操作',p?[row(esc(p.zone),esc(p.address),esc((e.primary??'—')+' / '+(e.secondary??'—')),badge(e)+'<small>'+date(e.finished)+'</small>',op('sync')+op('probe'))]:[],'请先配置两端 TSIG 和辅助区，在主机用 trustforge-dr peer 绑定辅助机。');
 }
+function endpointPanel(actions,search){
+ if(!lifecycle?.available)return '<div class="notice">请先启用 CA 生命周期管理。</div>';
+ const ds=lifecycle.devices, modes={primary:'主 DNS',secondary:'备用 DNS',offline:'未匹配 VPN',disabled:'未配置分流',conflict:'配置冲突',unreachable:'主备均不可达'};
+ const recent=d=>d.heartbeat*1000>Date.now()-600000;
+ const check=(name,ok)=>tag(name+(ok?' ✓':' ×'),ok?'good':'bad');
+ actions.innerHTML=btn('go','刷新','endpoints')+btn('networkPolicy','导出分流策略')+btn('rotation','登记设备','enroll','primary');
+ return table('终端 · '+ds.filter(recent).length+' / '+ds.length+' 最近 10 分钟在线','设备 / 系统|VPN 分流|DNS 探测|最近网络回报|最近诊断|操作',ds.map(d=>{
+  const n=d.network,t=d.diagnostic;
+  return row('<strong>'+esc(d.name)+'</strong><small>'+esc(n?.os||'未回报')+'</small>',
+   n?tag(modes[n.mode],n.mode==='primary'?'good':'warn'):'—',
+   ['primary','secondary','unreachable'].includes(n?.mode)?check('主',n.primary)+check('备',n.secondary):'—',
+   n?date(d.heartbeat*1000)+(recent(d)?'':tag('已过期','warn')):'等待新版客户端',
+   d.pending?'等待终端响应':t?check('系统解析',t.system)+check('HTTPS',t.https)+'<small>'+date(d.tested*1000)+'</small>':'—',
+   (d.pending?'':btn('diagnoseEndpoint','一键诊断',d.id))+btn('retireCA','注销',d.id));
+ }),search,'登记设备后，请使用专属 config.json 和签名公钥安装客户端。')+
+ table('客户端与接入','平台|下载|说明',[
+ row('Windows x64',btn('caDownload','下载 MSI','TrustForgeEndpoint.msi'),'安装后以管理员身份完成登记或迁移。'),
+ row('Linux x64',btn('caDownload','客户端','trustforge-agent')+btn('caDownload','安装脚本','install-linux.sh'),'使用 systemd-resolved，需独立 VPN 网卡。'),
+ row('离线签名公钥',lifecycle.state.pin?btn('caDownload','下载公钥','signing.pem'):'请先固定公钥',esc(lifecycle.state.pin||'—'))])+
+ '<p>网络策略由终端管理员在本地安装。诊断请求有效期 15 分钟，终端能访问工作台时才会回报。断网时请在本机执行 diagnose。</p>';
+}
 function render(){
  if(workspace&&['desk','profile'].includes(page))return;
  const main=$('#content'), actions=$('#actions');
@@ -388,6 +410,7 @@ function render(){
    '<details><summary>查看记录</summary><pre>'+esc(JSON.stringify(x,null,2))+'</pre></details>'))),search);
  }
  if(page==='recovery')html+=recoveryPanel(actions);
+ if(page==='endpoints')html+=endpointPanel(actions,search);
  if(page==='ca')html+=rotationPanel()+caPanel(actions);
  if(page==='alerts')html=rotationPanel()+html;
  if(page==='health')html+=healthPanel(actions,search);
@@ -557,6 +580,21 @@ function saveFile(blob,name){
  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),10000);
 }
 async function act(a,id){
+ if(a==='diagnoseEndpoint'){
+  await api('admin/ca-lifecycle','POST',{action:'diagnose',value:id});return load();
+ }
+ if(a==='networkPolicy')return modal('导出 VPN 分流策略',
+  field('interface','VPN 网卡全名')+field('cidr','VPN 客户端 IPv4 网段（CIDR）')+
+  field('domain','企业域名后缀',location.hostname.split('.').slice(1).join('.'))+
+  field('portalIP','当前工作台域名的预期 IPv4')+field('primary','主 DNS IPv4')+field('secondary','备用 DNS IPv4')+
+  '<p>仅用于已部署两台内网 DNS 的环境。请在终端独立核对后安装 network.json，避免覆盖 VPN 自带的分流规则。</p>','下载策略',async d=>{
+   const ip=s=>s.split('.').length===4&&s.split('.').every(x=>String(Number(x))===x&&/^\d+$/.test(x)&&Number(x)<256);
+   const [addr,bits,...rest]=d.cidr.split('/');
+   if(!ip(addr)||!bits||rest.length||!/^\d+$/.test(bits)||+bits<8||+bits>32||!d.interface.trim()||
+    ![d.portalIP,d.primary,d.secondary].every(ip)||d.primary===d.secondary||!d.domain.includes('.')||!location.hostname.endsWith('.'+d.domain))throw Error('请核对网卡、网段、域名与两台不同的 DNS 地址');
+   saveFile(new Blob([JSON.stringify(d,null,2)],{type:'application/json'}),'network.json');
+   return '已导出，请由终端管理员安装';
+  });
  if(a==='caDownload')return saveFile(await api('admin/ca-client/'+id),id);
  if(a==='retireCA')return modal('注销信任设备','<p>确认设备 '+esc(lifecycle.devices.find(d=>d.id===id).name)+' 已退役。第二名管理员确认后凭据作废，终端上的证书将保留。</p>','确认注销',async()=>{
   const r=await api('admin/ca-lifecycle','POST',{action:'retire',value:id});

@@ -48,9 +48,9 @@ run(fs.readFileSync('TrustForge.Api/Console/console.js','utf8').replace('\nstart
  assert.equal(get('#profile').textContent,'My account');
  grants=['Auditor'];await run("act('go','alerts')");
  assert.equal(run('page'),'alerts');
- assert.doesNotMatch(get('nav').innerHTML,/data-id="(users|dns|recovery)"/);
+ assert.doesNotMatch(get('nav').innerHTML,/data-id="(users|dns|endpoints|recovery)"/);
  grants=['PlatformAdmin'];await run("act('go','desk')");
- for(const id of ['users','dns','recovery'])assert.ok(get('nav').innerHTML.includes('data-id="'+id+'"'));
+ for(const id of ['users','dns','endpoints','recovery'])assert.ok(get('nav').innerHTML.includes('data-id="'+id+'"'));
  grants=[];await run("act('go','recovery')");
  assert.equal(run('page'),'desk');
  assert.ok(![...memory.values()].includes('fixture'));

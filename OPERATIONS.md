@@ -1,6 +1,92 @@
 # TrustForge operations manual
 
-## v0.3.0 根证书轮换和终端分发
+## v0.3.1 企业终端管理中心
+
+服务端先按本文「现有服务器离线升级」安装完整的一键包，再分批更新客户端。已有 v0.3.0 设备继续接收 CA 更新，网络状态要等新版客户端首次回报才会显示。保留原设备凭据、签名指纹、证书代次和审批记录。升级不更换 CA，不修改 VPN 路由，不要求重新登记。以下示例适用于 x64，部署之后不需要公网。构建机需另备 Go 1.25、wixl 和 msitools。
+
+### 准备与策略
+
+1. 平台管理员在统一工作台 → 终端管理中心中登记新设备，每台独立保存 config.json，下载 signing.pem，按下文从离线机核对 SHA256。已有设备复用本机配置，切勿把一台设备的令牌复制到另一台。
+2. 确认 VPN 已提供到两台企业 DNS 的 TCP/UDP 53 路由和到工作台的 HTTPS 路由。确认两台 DNS 均能返回工作台预期的 IPv4。备用机需先完成主从同步。没有备用 DNS 或已有 VPN 分流策略时，保留 VPN 原生 DNS，先不安装 network.json。
+3. 连接 VPN，在 Windows 用 `Get-NetIPAddress -AddressFamily IPv4` 查看 InterfaceAlias，在 Linux 用 `ip -4 addr` 查看隧道名。点击「导出分流策略」。填写准确网卡名、VPN 分配网段（网络地址，前缀 8 到 32）、工作台所属域名后缀、工作台 IPv4、主备 DNS。下例仅供参考，10.0.0.16 需要实际部署。
+
+```json
+{"interface":"wg0","cidr":"10.8.0.0/24","domain":"trustforge.internal","portalIP":"10.0.0.11","primary":"10.0.0.11","secondary":"10.0.0.16"}
+```
+
+策略由管理员核对后本地安装，不通过设备凭据远程修改。它与独立签名的 CA 更新包分开，需通过可信渠道传送，限制写权限。每台设备支持一个 VPN 接口和一个企业后缀。VPN 客户端须有独立网卡，匹配名称、启用状态和 IPv4 地址段，常驻隧道若断线仍持有地址，客户端会记录 DNS 不可达，直到接口关闭或地址移除。网卡匹配不能证明 VPN 身份。出差网络地址重叠时，先由 VPN 管理员修复路由。
+
+### Windows 10/11 x64
+
+从终端管理中心下载 TrustForgeEndpoint.msi，或使用 GitHub 发布的 TrustForgeEndpoint-0.3.1-x64.msi。核对可信发布渠道的 SHA256。MSI 未做 Authenticode 签名，执行组织要求的签名或审批流程。双击安装或用管理员 PowerShell 安装，随后执行登记脚本。MSI 只安装程序和脚本，不含凭据。若策略要求所有脚本签名，请先由组织签名。
+
+```powershell
+Set-Location C:\TrustForge-Setup
+Get-FileHash .\TrustForgeEndpoint.msi
+# 核对后执行
+$p = Start-Process msiexec.exe -ArgumentList '/i "C:\TrustForge-Setup\TrustForgeEndpoint.msi" /qn /norestart' -Wait -PassThru -WindowStyle Hidden
+if ($p.ExitCode -ne 0) { throw "MSI failed $($p.ExitCode)" }
+$bin = "$env:ProgramFiles\TrustForge Endpoint"
+$data = "$env:ProgramData\TrustForgeAgent"
+# 已登记设备使用原目录，新设备使用放有 config.json、signing.pem 的目录
+$source = if (Test-Path "$data\config.json") { $data } else { 'C:\TrustForge-Setup' }
+& "$bin\install-windows.ps1" -EnrollmentDirectory $source
+Get-ScheduledTask TrustForgeAgent,TrustForgeNetwork
+```
+
+按提示粘贴离线签名公钥的 SHA256。新登记目录如有 network.json 将一并安装。旧设备需要启用分流时，将已核对的 network.json 复制到上述 $data，检查文件 ACL 仅限管理员和 SYSTEM 写入。删除暂存目录中的设备凭据副本。原证书任务保持开机及每 6 小时检查，网络任务每分钟运行，电池供电也会执行。
+
+```powershell
+& "$bin\trustforge-agent.exe" diagnose
+Get-DnsClientNrptPolicy -Effective
+Resolve-DnsName portal.trustforge.internal -Type A
+Get-ScheduledTaskInfo TrustForgeNetwork
+```
+
+### Ubuntu x64
+
+需要 systemd-resolved 和使用其本地存根的解析器。用 `resolvectl status` 核对 VPN 接口没有其他 DNS 或域名规则。放入下载的 trustforge-agent 和 install-linux.sh。新设备同时放入专属 config.json、signing.pem，按需放入 network.json。旧设备在受保护的临时目录中先执行下列两条命令取回原配置。
+
+```bash
+sudo install -m 600 /etc/trustforge-agent/config.json ./
+sudo install -m 600 /etc/trustforge-agent/signing.pem ./
+```
+
+```bash
+sudo bash install-linux.sh
+systemctl list-timers 'trustforge-*'
+sudo /usr/local/sbin/trustforge-agent diagnose
+resolvectl status
+sudo journalctl -u trustforge-network -n 15 --no-pager
+```
+
+策略可单独通过 `sudo install -m 600 network.json /etc/trustforge-agent/` 更新。完成后清理临时凭据。请勿手动覆盖 /etc/resolv.conf。
+
+### 验收、诊断与还原
+
+- 连接 VPN 后等待一个检查周期。Windows 使用带 TrustForge 标记的 NRPT 规则，Linux 使用 VPN 接口上的 ~域名 路由。只管理企业域名相关配置。检查内网解析、公共域名原有解析和 HTTPS。浏览器若绕过系统 DNS 需单独配置企业策略。
+- 在隔离测试网限制客户端到主 DNS 的访问，确认展示备用，再恢复主 DNS 验证回切。探测查询工作台地址，同时核对发包源地址属于 VPN 接口。两台均失败时保留企业 DNS 路径，排查路由或防火墙。断开 VPN 后再次检查规则，确认本客户端添加的规则已清理。外部工具改写接口时先人工检查冲突。
+- 后台点「一键诊断」，下一次在线轮询检查系统解析和工作台 HTTPS 握手，约一分钟后刷新。HTTPS 成功不代表应用登录成功。请求 15 分钟过期，心跳相同约 4 分钟落盘一次，10 分钟未更新标为过期。完全离线请运行本地 diagnose。它不会修改 DNS，Primary、Secondary 仅在隧道匹配时探测。网络心跳不计入 CA 安装确认。
+- 回退前停用网络任务，执行 restore，再移走 network.json。保留 state.json 与 signing.pem。恢复后若需继续诊断，重新启用网络任务。卸载 MSI 前还需注销两个计划任务，保留原凭据与已信任根。设备正式退役时在平台双人确认注销。
+
+```powershell
+Disable-ScheduledTask TrustForgeNetwork
+Stop-ScheduledTask TrustForgeNetwork
+& "$bin\trustforge-agent.exe" restore
+if ($LASTEXITCODE) { throw 'Check NRPT policy' }
+if (Test-Path "$data\network.json") { Rename-Item "$data\network.json" network.disabled }
+# 仅完整卸载时执行，随后用 Windows 已安装应用卸载 MSI
+# Unregister-ScheduledTask TrustForgeNetwork,TrustForgeAgent
+```
+
+```bash
+sudo systemctl disable --now trustforge-network.timer
+sudo systemctl stop trustforge-network.service
+sudo /usr/local/sbin/trustforge-agent restore
+sudo mv -n /etc/trustforge-agent/network.json /etc/trustforge-agent/network.disabled
+```
+
+## v0.3.1 根证书轮换和终端分发
 
 适用一键安装的 Ubuntu 26.04 单机、默认路径的 step-ca 和本地 Keycloak。外部 CA、HSM、多节点、改过签发密钥路径的站点请继续由原 CA 管理员轮换。原有 HTTPS 证书和 90 天续期策略保持不变。升级只安装巡检与工具，不会直接替换任何根。受信任根能为任意域名建立信任，请先在隔离网络演练整套流程。
 
@@ -92,7 +178,7 @@ sudo systemctl start trustforge-agent
 
 本机导入不需要网络。若门户叶证书也已失效，在主机按本文的应急 TLS 恢复流程重签并验证。若新签发链异常且旧链仍有效，在下一次生成请求前用 `sudo trustforge-ca rollback` 并输入 ROLLBACK，恢复最近一次切换前的签发材料。该命令不会撤销新签证书或从终端删除已信任的根。若旧链也已到期，不要回滚到过期链。没有已批准的签名包时，使用加密备份在隔离主机恢复平台并完成双人审批，避免绕过审批。灾备恢复后从原版安装包重新运行 `sudo bash deploy/ca/setup.sh` 并核对版本、签名公钥、设备清单与最近的审批。若恢复点落后于终端，先恢复最新代次的可信状态并核对离线签名记录。
 
-## v0.3.0 一体机使用与升级
+## v0.3.1 一体机使用与升级
 
 ### 首次安装与旧版升级后的管理员交接
 
@@ -236,7 +322,7 @@ DRILL
 
 恢复工具不会自动覆盖生产数据。接管时停用恢复机上的定时器和业务服务，按第 3 节还原正式库，核对原数据库角色口令。比对恢复树中的 etc、var、opt、usr 与目标机，逐项恢复业务目录、属主、权限和符号链接。先审核 systemd、sudoers 和可执行文件，禁止整体覆盖系统根目录。核验 CA 指纹、吊销记录、身份与权限差异，按 VMware 操作卡验收后再切换。完成演练后按组织要求安全清除明文副本。
 
-## v0.3.0 日常 DNS 管理与高级控制台
+## v0.3.1 日常 DNS 管理与高级控制台
 
 ### 新版 DNS 工作台
 
@@ -301,7 +387,7 @@ sudo nginx -t
 
 预期主机解析至 10.0.0.11，5380 只监听本机，状态包含 ssoEnabled=true，登录返回 302。还须用浏览器完成回调验收。只需重新核对组映射和登录跳转时，可执行 `sudo python3 /opt/trustforge/deploy/bare-metal/connect-dns-sso.py TF-DNS-Readers`。
 
-## v0.3.0 统一工作台 · Workspace
+## v0.3.1 统一工作台 · Workspace
 
 新装和升级均使用下节的 Linux 包。请使用 v0.2.0 归档及匹配的校验文件。安装完成后使用内网 DNS、Keycloak、step-ca 和本地静态资源，不访问外网。域名示例按实际主域名替换。
 
@@ -348,10 +434,10 @@ sudo sha256sum /var/www/trustforge-ca/root.cer
 
 ```bash
 cd ~
-sha256sum -c trustforge-0.3.0-linux.tar.gz.sha256 &&
+sha256sum -c trustforge-0.3.1-linux.tar.gz.sha256 &&
 update=$(mktemp -d "$HOME/trustforge-update.XXXXXXXX") &&
-tar -xzf trustforge-0.3.0-linux.tar.gz -C "$update" &&
-cd "$update/trustforge-0.3.0-linux" &&
+tar -xzf trustforge-0.3.1-linux.tar.gz -C "$update" &&
+cd "$update/trustforge-0.3.1-linux" &&
 sudo bash deploy/upgrade-ca.sh
 ```
 

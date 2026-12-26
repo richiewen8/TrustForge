@@ -1,10 +1,63 @@
 package main
 
 import (
+	"net"
 	"os"
 	"testing"
 	"time"
 )
+
+func TestTunnelLifecycle(t *testing.T) {
+	p := Policy{"wg0", "10.8.0.0/24", "corp.test", "10.0.0.11", "10.0.0.16", "10.0.0.11"}
+	host := "portal.corp.test"
+	if !validPolicy(p, host) || validPolicy(p, "notcorp.test") {
+		t.Fatal("suffix")
+	}
+	link := &net.Interface{Name: "wg0", Index: 10, Flags: net.FlagUp}
+	address := func(ip string) []net.Addr {
+		return []net.Addr{&net.IPNet{IP: net.ParseIP(ip), Mask: net.CIDRMask(32, 32)}}
+	}
+	if !matchTunnel(p, *link, address("10.8.0.2")) || matchTunnel(p, *link, address("10.9.0.2")) {
+		t.Fatal("tunnel")
+	}
+	primary, secondary := true, true
+	selected := ""
+	ops := networkOps{
+		func(Policy) (*net.Interface, error) { return link, nil },
+		func(_, _, s string, _ *net.Interface) bool {
+			if s == p.Primary {
+				return primary
+			}
+			return secondary
+		},
+		func(b Binding, remove bool) error {
+			selected = b.Server
+			if remove {
+				selected = ""
+			}
+			return nil
+		},
+		func(int) error { return nil },
+	}
+	dir := t.TempDir()
+	check := func(mode, ip string) {
+		t.Helper()
+		r := Report{}
+		if e := ops.reconcile(dir, p, host, &r, false); e != nil || r.Mode != mode || selected != ip {
+			t.Fatal(e, r, selected)
+		}
+	}
+	check("primary", p.Primary)
+	primary = false
+	check("secondary", p.Secondary)
+	secondary = false
+	check("unreachable", p.Primary)
+	primary = true
+	check("primary", p.Primary)
+	link = nil
+	check("offline", "")
+	check("offline", "")
+}
 
 func TestOffline(t *testing.T) {
 	read := func(name string) []byte {

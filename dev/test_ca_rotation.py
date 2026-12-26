@@ -37,9 +37,19 @@ def test(base):
     v=dict(phase='idle',counter=0)
     g['tick'](v)
     assert v['phase']=='sign'
-    with patch('getpass.getpass',return_value=secrets.token_hex(20)),patch('builtins.input',return_value=v['requestHash']):
+    password=secrets.token_hex(20)
+    with patch('getpass.getpass',side_effect=['short']*3):
+        try:
+            g['offline_init']()
+            raise AssertionError('accepted short password')
+        except SystemExit:
+            assert not Path('signing.key').exists() and not Path('signing.pem').exists()
+    with patch('getpass.getpass',side_effect=[password,'mismatch',password,password]):
         g['offline_init']()
+    original=Path('signing.key').read_bytes()
+    with patch('getpass.getpass',side_effect=['wrong',password,password,password]),patch('builtins.input',return_value=v['requestHash']):
         g['sign'](Path('home/request.json'))
+    assert Path('signing.key').read_bytes()==original
     Path('home/signing.pem').write_bytes(Path('signing.pem').read_bytes())
     tampered=g['read'](Path('update.json'))
     tampered['payload']=g['b64'](b'{}')
