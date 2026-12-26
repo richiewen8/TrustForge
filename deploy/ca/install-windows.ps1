@@ -23,6 +23,7 @@ if ($LASTEXITCODE) { throw 'ACL setup failed' }
 if ($LASTEXITCODE) { throw 'Owner setup failed' }
 if ((Get-Item .).FullName -ne $dir) {
     Copy-Item -LiteralPath '.\config.json','.\signing.pem' -Destination $dir -Force
+    if ($workstation -and (Test-Path .\bootstrap.json)) { Copy-Item .\bootstrap.json -Destination $dir -Force }
     if (Test-Path .\network.json) { Copy-Item .\network.json -Destination $dir -Force }
 }
 if ($workstation) {

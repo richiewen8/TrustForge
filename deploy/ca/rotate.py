@@ -278,6 +278,36 @@ def activate(st):
     write(HOME/'state.json',encode(st))
     (HOME/'switching').unlink()
 
+def onboarding(st, pin, template=Path('/opt/trustforge/deploy/ca/EndpointSetup.exe'),
+               config=Path('/var/www/trustforge-portal/config.json')):
+    # This public artifact must never contain a personal invitation or a private key.
+    import ipaddress
+    import re
+    import socket
+    target=SITE/'TrustForge-Setup.exe'
+    if not pin.exists() or not template.exists() or not config.exists():
+        target.unlink(missing_ok=True)
+        return None
+    zone=read(config)['zone']
+    require(re.fullmatch(r'[a-z0-9][a-z0-9.-]+',zone),'Invalid zone')
+    host='portal.'+zone
+    addresses={a[4][0] for a in socket.getaddrinfo(host,443,socket.AF_INET)}
+    local={addr['local'] for iface in json.loads(subprocess.check_output(
+        ['/usr/sbin/ip','-j','-4','addr','show','scope','global'])) for addr in iface['addr_info']}
+    ip,=addresses & local
+    require(not ipaddress.ip_address(ip).is_loopback,'Invalid portal address')
+    key=pin.read_bytes()
+    root=cert(ROOT).public_bytes(DER)
+    require(root==(SITE/'root.cer').read_bytes() and days(cert(ROOT))>0,'Check CA portal root')
+    body=encode(dict(portal='https://'+host,ip=ip,key=b64(key),pin=fp(key),
+                     root=b64(root),rootHash=fp(root),minimum=st.get('distributed') or 1))
+    require(len(body)<=16384,'Installer metadata too large')
+    payload=template.read_bytes()+body+len(body).to_bytes(4,'little')
+    if not target.exists() or target.read_bytes()!=payload:
+        write(target,payload,0o644)
+    return dict(address=ip,portal='https://'+host,sha256=fp(payload))
+
+
 def describe(st):
     pin=HOME/'signing.pem'
     group=grp.getgrnam('trustforge').gr_gid
@@ -290,6 +320,14 @@ def describe(st):
     st.update(current=fingerprint(cert(ROOT)),rootDays=days(cert(ROOT)),issuerDays=days(cert(ISSUER)),
               pin=fp(pin.read_bytes()) if pin.exists() else '',updated=int(time.time()))
     alerts=[]
+    st.pop('onboarding',None)
+    try:
+        package=onboarding(st,pin)
+        if package:
+            st['onboarding']=package
+    except Exception as exc:
+        (SITE/'TrustForge-Setup.exe').unlink(missing_ok=True)
+        alerts.append('Windows onboarding unavailable: '+str(exc)[:150])
     for label,n,limit in [('Root',st['rootDays'],365),('Intermediate',st['issuerDays'],180)]:
         if n<=limit:
             alerts.append(f'{label} CA: {n} days')

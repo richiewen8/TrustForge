@@ -49,7 +49,7 @@ window.TFWorkspace = (() => {
  }
  function tools(){
   const ca='https://'+config.ca;
-  return '<section class="panel account-box"><h2>'+t('企业终端','Enterprise endpoint')+'</h2><p>'+t('在办公电脑上下载并双击安装。个人安装包 24 小时内有效，请勿转发。','Download on your work PC and double-click to install. Personal download valid for 24 hours. Do not share.')+'</p>'+btn('employeeSetup',t('下载 Windows 安装程序','Download for Windows'),'','primary')+'</section><section class="panel account-box"><h2>'+t('内网根证书','Internal root CA')+'</h2><p>'+
+  return '<section class="panel account-box"><h2>'+t('企业终端','Enterprise endpoint')+'</h2><p>'+t('首次接入请使用 IT 通知中的通用安装包。安装窗口提示配对时，生成配对码并粘贴到本机安装窗口。将电脑名和设备编号私发给 IT 审批。','Use the shared installer verified with IT. When prompted, generate a code and paste it into Setup on this PC. Send IT your PC name and device ID privately for approval.')+'</p>'+btn('pairPC',t('生成设备配对码','Generate pairing code'),'','primary')+'<p>'+t('已信任本工作台也可下载个人安装包，24 小时内有效，请勿转发。','Alternatively use the personal installer within 24 hours. Do not share it.')+'</p>'+btn('employeeSetup',t('下载 Windows 安装程序','Download for Windows'),'','primary')+'</section><section class="panel account-box"><h2>'+t('内网根证书','Internal root CA')+'</h2><p>'+
    t('安装前请向管理员核对 SHA-256 指纹。','Verify the SHA-256 fingerprint with your administrator before installation.')+
    '</p><div class="tools">'+link(ca+'/root.cer','DER · Windows')+link(ca+'/root.crt','PEM · Linux')+link(ca+'/',t('安装说明 ↗','Instructions ↗'))+'</div></section>';
  }

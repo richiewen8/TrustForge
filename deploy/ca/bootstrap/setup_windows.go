@@ -1,4 +1,4 @@
-// Employee setup runs from one personalized executable. The MSI and invitation
+// Employee setup runs from a shared or personalized executable. The MSI and invitation
 // carry no device secret. Only the elevated process creates local credentials.
 package main
 
@@ -6,11 +6,15 @@ import (
 	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	_ "embed"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -27,7 +31,8 @@ var msi []byte
 
 type Invitation struct {
 	Portal, Pin, Invite string
-	Key                 []byte
+	Key, Root           []byte
+	IP, RootHash        string
 	Minimum             int64
 }
 type Device struct {
@@ -72,6 +77,50 @@ func main() {
 	}
 	message(msg)
 }
+
+const pairingDialog = `
+$ErrorActionPreference='Stop'
+Add-Type -AssemblyName Microsoft.VisualBasic
+$code=[Microsoft.VisualBasic.Interaction]::InputBox("在浏览器打开 $env:TF_WORKSPACE 登录，点击「生成设备配对码」，将代码粘贴到这里。请勿输入密码。 / Sign in at the workspace and paste your device pairing code here. Never enter a password.", "TrustForge · 绑定电脑 / Pair PC")
+[Console]::Write($code)
+`
+
+func prepare(inv Invitation, host, tmp, sys string, fresh bool) error {
+	root, err := x509.ParseCertificate(inv.Root)
+	ip := net.ParseIP(inv.IP)
+	if err != nil || !root.IsCA || root.CheckSignatureFrom(root) != nil || hash(inv.Root) != inv.RootHash ||
+		ip.To4() == nil || !ip.IsGlobalUnicast() || !strings.HasPrefix(host, "portal.") || inv.Invite != "" {
+		return errors.New("企业安装包无效，请向 IT 获取新版本")
+	}
+	// Verify the live portal against the embedded root before changing machine trust.
+	pool := x509.NewCertPool()
+	pool.AddCert(root)
+	conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 8 * time.Second}, "tcp", net.JoinHostPort(inv.IP, "443"),
+		&tls.Config{ServerName: host, RootCAs: pool, MinVersion: tls.VersionTLS12})
+	if err != nil {
+		return fmt.Errorf("请连接企业网络或 VPN，并核对工作台地址与证书 / Portal TLS: %w", err)
+	}
+	conn.Close()
+	path := filepath.Join(tmp, "root.cer")
+	if err = os.WriteFile(path, inv.Root, 0600); err != nil {
+		return err
+	}
+	if err = exec.Command(filepath.Join(sys, "certutil.exe"), "-addstore", "Root", path).Run(); err != nil {
+		return errors.New("企业根证书导入失败，请联系管理员")
+	}
+	if fresh {
+		// Seed the existing reversible VPN detector until a central policy arrives.
+		policy, _ := json.Marshal(map[string]string{
+			"Domain": strings.TrimPrefix(host, "portal."), "Primary": inv.IP, "PortalIP": inv.IP,
+			"Mode": "auto", "Interface": "auto", "CIDR": "auto",
+			"SangforInterface": "auto", "SangforCIDR": "auto",
+			"HuaweiInterface": "auto", "HuaweiCIDR": "auto",
+		})
+		return os.WriteFile(filepath.Join(tmp, "bootstrap.json"), policy, 0600)
+	}
+	return nil
+}
+
 func install(exe string) (string, error) {
 	raw, e := os.ReadFile(exe)
 	if e != nil {
@@ -82,7 +131,7 @@ func install(exe string) (string, error) {
 	}
 	var inv Invitation
 	n := int(binary.LittleEndian.Uint32(raw[len(raw)-4:]))
-	if n < 1 || n > 16384 || n > len(raw)-4 || json.Unmarshal(raw[len(raw)-4-n:len(raw)-4], &inv) != nil || hash(inv.Key) != inv.Pin || len(inv.Invite) != 64 || inv.Minimum < 1 {
+	if n < 1 || n > 16384 || n > len(raw)-4 || json.Unmarshal(raw[len(raw)-4-n:len(raw)-4], &inv) != nil || hash(inv.Key) != inv.Pin || (len(inv.Invite) != 64 && len(inv.Root) == 0) || inv.Minimum < 1 {
 		return "", errors.New("请从统一工作台重新下载个人安装包")
 	}
 	base, e := url.Parse(inv.Portal)
@@ -132,6 +181,15 @@ func install(exe string) (string, error) {
 			return "", errors.New("请核对原设备的配置和签名公钥")
 		}
 	}
+	shared := len(inv.Root) != 0
+	if shared {
+		if quiet {
+			return "", errors.New("通用安装包需要交互式配对")
+		}
+		if err := prepare(inv, base.Hostname(), tmp, sys, fresh); err != nil {
+			return "", err
+		}
+	}
 	mode := "/passive"
 	if quiet {
 		mode = "/qn"
@@ -151,6 +209,33 @@ func install(exe string) (string, error) {
 		return "", fmt.Errorf("请检查 PowerShell 执行策略和本机权限 (%w)", err)
 	}
 	client := http.Client{Timeout: 12 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	if shared {
+		client.Transport = &http.Transport{}
+		ready := false
+		for attempt := 0; attempt < 20; attempt++ {
+			if resp, err := client.Head(inv.Portal + "/"); err == nil {
+				resp.Body.Close()
+				if resp.StatusCode == 200 {
+					ready = true
+					break
+				}
+			}
+			time.Sleep(2 * time.Second)
+		}
+		if !ready {
+			return "", errors.New("请确认企业 DNS 能解析 " + base.Hostname() + "，并检查系统时间、VPN 与 HTTPS 证书")
+		}
+		// Keep browser authentication outside the elevated process.
+		prompt := exec.Command(ps, "-NoProfile", "-STA", "-Command", pairingDialog)
+		prompt.Env = append(os.Environ(), "TF_WORKSPACE="+inv.Portal)
+		prompt.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+		out, err := prompt.Output()
+		code := strings.ToLower(strings.TrimSpace(string(out)))
+		if _, invalid := hex.DecodeString(code); err != nil || invalid != nil || len(code) != 32 {
+			return "", errors.New("配对已取消或配对码无效，请重新运行安装程序")
+		}
+		inv.Invite = hash([]byte("pair:" + code))
+	}
 	key := hash([]byte(d.Token))
 	name, _ := os.Hostname()
 	body, _ := json.Marshal(map[string]string{"name": name, "key": key, "invite": inv.Invite})
@@ -163,6 +248,9 @@ func install(exe string) (string, error) {
 		return "原有客户端已升级，设备身份已保留。", nil
 	}
 	if resp.StatusCode != 204 {
+		if shared {
+			return "", fmt.Errorf("请在工作台生成新配对码并重试，若设备已有申请请联系 IT (HTTP %d)", resp.StatusCode)
+		}
 		return "", fmt.Errorf("请从工作台重新下载个人安装包 (HTTP %d)", resp.StatusCode)
 	}
 	return "安装完成，请等待管理员确认。\n计算机：" + name + "\n设备编号：" + hash([]byte(key))[:12], nil

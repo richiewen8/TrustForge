@@ -18,7 +18,7 @@ def test(base):
     os.chdir(base)
     for d in ('step','local','pub','queue','home'):
         Path(d).mkdir()
-    for k,v in dict(STEP='step',ROOT='step/root.crt',KEY='step/key',ISSUER='step/inter.crt',ANCHOR='anchor',
+    for k,v in dict(SITE='pub',STEP='step',ROOT='step/root.crt',KEY='step/key',ISSUER='step/inter.crt',ANCHOR='anchor',
                     PUB='pub',HOME='home',LOCAL='local',QUEUE='queue').items():
         g[k]=base/v
     (base/'step/config').mkdir()
@@ -76,6 +76,21 @@ def test(base):
     approve('activate')
     g['tick'](v)
     assert v['phase']=='idle' and g['fingerprint'](g['cert'](g['ROOT']))==v['candidate']
+    g['SITE']=base/'pub'
+    (base/'pub/root.cer').write_bytes(g['cert'](g['ROOT']).public_bytes(g['DER']))
+    template=base/'setup.exe'
+    template.write_bytes(b'MZ')
+    config=base/'portal.json'
+    config.write_text('{"zone":"corp.test"}')
+    ip='192.168.77.11'
+    with patch('socket.getaddrinfo',return_value=[(0,0,0,0,(ip,443))]),patch('subprocess.check_output',return_value=json.dumps([dict(addr_info=[dict(local=ip)])])):
+        package=g['onboarding'](v,base/'signing.pem',template,config)
+        data=(base/'pub/TrustForge-Setup.exe').read_bytes()
+        assert package['sha256']==g['fp'](data)
+        assert int.from_bytes(data[-4:],'little')==len(data)-6
+        meta=json.loads(data[2:-4])
+        assert meta['ip']==ip and meta['rootHash']==v['candidate'] and 'invite' not in meta
+        assert meta['portal']=='https://portal.corp.test' and meta['pin']==g['fp'](Path('signing.pem').read_bytes())
     g['restore'](base/'home/1')
     assert g['KEY'].read_bytes()==b'old test material'
     assert g['cert'](g['ROOT'])==ca

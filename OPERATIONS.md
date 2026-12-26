@@ -1,5 +1,22 @@
 # TrustForge operations manual
 
+## v0.3.5 员工首次接入中心
+
+### 管理员准备
+
+1. 新装使用一键安装流程。已部署主机按「现有服务器离线升级」执行 `sudo bash deploy/upgrade-ca.sh`。保留已有设备身份、个人安装包入口和审批记录，历史无账号的设备显示「—」，不自动认领。旧版个人安装包见下方「Windows 员工自助安装」。
+2. 查看 `sudo trustforge-ca status`。没有 pin 时按下文完成首次离线签名公钥固定，已有 pin 不重新初始化。CA 定时任务每分钟核对当前根、公钥、工作台域名及本机 IPv4，生成企业共用的 Windows x64 文件。确认 onboarding.address、portal 和 sha256。若缺失，检查 alerts、`getent ahostsv4 portal.trustforge.internal`、`ip -4 addr`、`sudo journalctl -u trustforge-ca -n 30`。工作台应解析到唯一的本机业务 IPv4。定制域名按实际值替换。
+3. 仅向企业内网和 VPN 开放入口。验证 `curl -fsS http://192.168.77.11/TrustForge-Setup.exe | sha256sum` 与管理端一致。IP 是示例，HTTP 只用于引导和下载，不收密码。更新、地址迁移或根切换后重新生成通知，丢弃旧副本。GitHub 上的 MSI 和包内 EndpointSetup.exe 模板不能直接代替企业通用包。
+4. 「统一身份管理」为 xiaoming 分配所需应用组，点该行「入职通知」→「复制通知」。按工作台语言生成中英文文案。管理员用已有的可信通讯渠道私发给员工，初始密码另行交付。点击生成不会自动发邮件、推送或写入员工收件箱。首次接入前不要依赖新开通的内网邮箱。没有可信分发渠道时由 IT 现场核验并安装。
+5. 「终端管理中心」→「待确认的办公电脑」核对申请人、计算机名和设备编号，独立联系员工确认后批准。申请 24 小时有效，拒绝后需重新配对。批准后查看设备行的账号、网络回报和证书状态。设备审批控制终端服务，不替代应用授权。离职或转交时另行注销设备，停用账号不会自动撤销本机根信任。
+
+### 员工操作与验收
+
+1. 连公司网络或 VPN，打开通知中的 HTTP IP 地址，也可访问 `http://ca.trustforge.internal/`。下载 TrustForge-Setup.exe。在下载目录运行 `Get-FileHash .\TrustForge-Setup.exe -Algorithm SHA256`，与 IT 独立提供的完整值核对。文件按企业动态生成，未做 Authenticode 签名。HTTP 页面或包内自带的校验值无法证明安装程序来源。建议 IT 预先核验后通过受管软件分发渠道提供文件。出现安全策略阻止或无法核验时联系 IT。
+2. 双击并授权。安装程序先用内置根和工作台域名对指定 IP 的 TLS 服务进行验证，再导入本机可信根。即使后续配对取消，已导入的根、安装文件和任务仍会保留。新办公电脑优先使用可用的系统 DNS，支持 OpenVPN、深信服和华为适配器自动识别。直连办公网段会先核验工作台，必要时仅对企业域名配置分流。已有手动配置和中央策略优先，Windows Server 不启用首次办公分流。跨路由网段无可识别 VPN 时，需网络管理员配置企业 DNS。不要关闭 HTTPS 验证。
+3. 保持安装窗口打开，在浏览器打开通知中的 HTTPS 工作台，使用本人账号登录。首页或个人中心「企业终端」点「生成设备配对码」，复制到本机安装窗口。10 分钟内有效，单次使用，重新生成使上一枚失效。不要转发配对码。在个人中心按需修改初始密码。仅将电脑名和设备编号私发 IT。
+4. 审批通过后等待下一轮网络任务，刷新终端管理中心。验证员工账号一致，重复使用配对码应失败。断开 VPN 后检查本产品临时分流规则清理，重连后验证内外网解析。首次失败可重新运行并生成新码。已登记设备保留原归属，不能通过重装更换所有者。重名或跨账号冲突需 IT 处理。
+
 ## v0.3.4 服务下线、恢复和地址迁移
 
 ### 上线与升级
@@ -70,7 +87,7 @@
 
 ### 获取安装包
 
-管理员先按本文「现有服务器离线升级」部署 v0.3.4，确认 `sudo trustforge-ca status` 中的 pin 与离线机签名公钥的 SHA256 一致。全新服务器请先按「根证书轮换和终端分发」完成初始化。统一工作台按登录用户生成安装包，GitHub 发布的是完整 Linux 包、管理员 MSI、源码和校验文件。不要分发一体机包内的 EndpointSetup.exe 模板，它没有邀请信息。
+管理员先按本文「现有服务器离线升级」部署 v0.3.5，确认 `sudo trustforge-ca status` 中的 pin 与离线机签名公钥的 SHA256 一致。全新服务器请先按「根证书轮换和终端分发」完成初始化。统一工作台按登录用户生成安装包，GitHub 发布的是完整 Linux 包、管理员 MSI、源码和校验文件。不要分发一体机包内的 EndpointSetup.exe 模板，它没有邀请信息。
 
 ### 发给员工的通知
 
@@ -558,10 +575,10 @@ sudo sha256sum /var/www/trustforge-ca/root.cer
 
 ```bash
 cd ~
-sha256sum -c trustforge-0.3.4-linux.tar.gz.sha256 &&
+sha256sum -c trustforge-0.3.5-linux.tar.gz.sha256 &&
 update=$(mktemp -d "$HOME/trustforge-update.XXXXXXXX") &&
-tar -xzf trustforge-0.3.4-linux.tar.gz -C "$update" &&
-cd "$update/trustforge-0.3.4-linux" &&
+tar -xzf trustforge-0.3.5-linux.tar.gz -C "$update" &&
+cd "$update/trustforge-0.3.5-linux" &&
 sudo bash deploy/upgrade-ca.sh
 ```
 

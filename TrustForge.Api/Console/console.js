@@ -397,7 +397,7 @@ function endpointPanel(actions,search){
  ((lifecycle.waiting||[]).length?table('待确认的办公电脑','申请人|计算机名|设备编号|操作',lifecycle.waiting.map(d=>row(esc(d.user),esc(d.name),esc(d.id.slice(0,12)),btn('accept','批准',d.id)+btn('reject','拒绝',d.id)))):'')+
  table('终端 · '+ds.filter(recent).length+' / '+ds.length+' 最近 10 分钟在线','设备 / 系统|VPN 分流|DNS 探测|最近网络回报|最近诊断|操作',ds.map(d=>{
   const n=d.network,t=d.diagnostic;
-  return row('<strong>'+esc(d.name)+'</strong><small>'+esc(n?.os||'未回报')+(n?.revision?' · v'+esc(n.revision):'')+'</small>',
+  return row('<strong>'+esc(d.name)+'</strong><small>'+esc(d.user||'—')+'</small><small>'+esc(n?.os||'未回报')+(n?.revision?' · v'+esc(n.revision):'')+'</small>',
    n?esc(vpn[n.vpn?.replace('-native','')]||'')+'<small>'+esc([n.adapter,n.prefix].filter(Boolean).join(' · '))+'</small>'+tag(modes[n.mode],['native','primary'].includes(n.mode)?'good':'warn'):'—',
    n?.mode==='native'?check('系统解析',n.system):['primary','secondary','unreachable'].includes(n?.mode)?check('主',n.primary)+(n.hasBackup?check('备',n.secondary):''):'—',
    n?date(d.heartbeat*1000)+(recent(d)?'':tag('已过期','warn')):'等待新版客户端',
@@ -505,7 +505,7 @@ function render(){
   }else html+='<div class="notice">尚未初始化应用授权，请按操作文档运行 setup-identity.py。</div>';
   html+=table('Keycloak 用户','用户名|状态|用户组|直接分配的平台角色|操作',users.rows.map(u=>row(esc(u.username),tag(u.enabled?'已启用':'已停用',u.enabled?'good':''),
    users.teams.filter(t=>u.groups.includes(t.id)).map(t=>tag(teamName(t))).join(' ')||'—',u.roles.map(r=>tag(roles[r])).join(' ')||'未分配',
-   u.id===model.subject?'当前账号':(users.teams.length?btn('member','调整组',u.id):'')+btn('grant','调整角色',u.id)+btn('toggle',u.enabled?'停用':'启用',u.id))),'<form id="lookup"><input name="q" placeholder="搜索用户" value="'+esc(query)+'"><button>查询</button></form>')+
+   u.id===model.subject?'当前账号':(u.enabled?btn('onboard',workspace?.t('入职通知','Onboarding')||'入职通知',u.id):'')+(users.teams.length?btn('member','调整组',u.id):'')+btn('grant','调整角色',u.id)+btn('toggle',u.enabled?'停用':'启用',u.id))),'<form id="lookup"><input name="q" placeholder="搜索用户" value="'+esc(query)+'"><button>查询</button></form>')+
    '<div class="end">'+(offset?btn('prev','上一页'):'')+(users.more?btn('next','下一页'):'')+'</div>';
   html+='<p>平台管理员可管理全部功能。证书操作员可管理服务器、签发和续期。审计员可查看服务、任务并下载公开证书。角色变更在访问令牌更新后生效。</p>';
  }
@@ -633,6 +633,39 @@ function lifecycleDialog(action,s,x){
   });
 }
 async function act(a,id){
+ if(a==='pairPC'&&workspace){
+  const {code}=await api('workspace/pair','POST',{});
+  modal(workspace.t('设备配对码','Device pairing code'),'<p>'+workspace.t('仅限本机安装窗口使用，10 分钟内有效，重新生成会使前一个码失效。不要发给他人。','Paste only into Setup on this PC. Valid for 10 minutes or until replaced. Never share this code.')+'</p><input readonly id="copyText" value="'+esc(code)+'">'+btn('copyOnboard',workspace.t('复制','Copy')));
+  return;
+ }
+ if(a==='copyOnboard'){
+  const field=$('#copyText');field.select();
+  try{await navigator.clipboard.writeText(field.value);toast(workspace?.t('已复制','Copied')||'已复制')}
+  catch{toast('请按 Ctrl+C 复制')}
+  return;
+ }
+ if(a==='onboard'){
+  const user=users.rows.find(x=>x.id===id&&x.enabled);
+  if(!user)throw Error('请刷新用户列表');
+  const p=(await api('admin/ca-lifecycle')).state?.onboarding;
+  if(!p)throw Error('通用安装包未就绪，请检查 CA 签名公钥、工作台地址和 CA 告警');
+  const t=workspace?.t||((zh,en)=>zh);
+  const notice=t(`你好，${user.username}！你的企业办公账号已开通，初始密码由 IT 另行提供。
+1. 连接公司网络或 VPN，打开 http://${p.address}/ 下载 Windows 安装包。此页不输入密码。
+2. 在下载目录打开 PowerShell，执行 Get-FileHash .\\TrustForge-Setup.exe -Algorithm SHA256 核对文件。无法核对或不一致请联系 IT。
+${p.sha256}
+3. 双击 TrustForge-Setup.exe，按提示授权。打开 ${p.portal}/ 用账号 ${user.username} 登录。出现证书警告请停止。
+4. 在「企业终端」生成设备配对码，粘贴回安装窗口。请将电脑名和设备编号私发给 IT 审批，不要发送密码或配对码。
+日常办公请收藏 ${p.portal}/`,
+`Welcome, ${user.username}. IT will provide your password separately.
+1. Connect to the company network or VPN. Download Windows Setup at http://${p.address}/ without entering credentials.
+2. Verify SHA-256 before running. If unsure or different, contact IT.
+${p.sha256}
+3. Run TrustForge-Setup.exe. Sign in at ${p.portal}/ as ${user.username}. Stop on certificate warnings.
+4. Under Enterprise endpoint generate a pairing code and paste it into Setup. Send IT your computer name and device ID privately for approval. Never share your code or password.`);
+  modal(t('入职通知','Onboarding'),'<p>'+t('未发送。请复制后通过可信渠道私发给本人。','Not sent. Copy and send privately via a trusted channel.')+'</p><textarea readonly id="copyText" rows="12" style="width:100%">'+esc(notice)+'</textarea>'+btn('copyOnboard',t('复制通知','Copy notice'),'','primary'));
+  return;
+ }
  if(a==='employeeSetup')return saveFile(await api('workspace/installer','POST',{}),'TrustForge-Setup.exe');
  if(a==='accept'||a==='reject'){
   const app=lifecycle.waiting.find(d=>d.id===id);
@@ -860,6 +893,11 @@ async function act(a,id){
   });
  }
 }
+$('dialog').onclick=async e=>{
+ if(e.target.closest('[data-action="copyOnboard"]')){
+  e.stopPropagation();await act('copyOnboard');
+ }
+};
 $('#app').onclick=async e=>{
  const b=e.target.closest('[data-action]');if(!b)return;
  b.disabled=true;

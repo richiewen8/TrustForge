@@ -23,10 +23,10 @@ internal static class CaLifecycle
     internal sealed record NetworkReport(string OS, string Mode, bool Primary, bool Secondary, bool System, bool HTTPS, string Ticket, string VPN="",bool HasBackup=true,long Revision=0,string Adapter="",string Prefix="");
     sealed record Device(string Name, string Key, string Status="new", string Fingerprint="", long Sequence=0, long Seen=0,
         NetworkReport? Network=null, long Heartbeat=0, string Pending="", long Requested=0,
-        NetworkReport? Diagnostic=null, long Tested=0);
+        NetworkReport? Diagnostic=null, long Tested=0,string User="",string Subject="");
     sealed record Vote(string Subject, string User, string Proposal, long At, bool Complete);
     internal sealed record Join(string Name,string Key,string Invite);
-    sealed record Applicant(string Name,string Key,long At,string User);
+    sealed record Applicant(string Name,string Key,long At,string User,string Subject="");
     sealed record Invitation(string Subject,string User,string Hash,long Until);
     internal sealed record SplitDns(string Domain,string PortalIP,string Primary,string Secondary="",string CIDR="auto",bool OpenVPNNative=true,string Interface="auto",
         string Mode="",string SangforInterface="",string SangforCIDR="",string HuaweiInterface="",string HuaweiCIDR="");
@@ -96,7 +96,7 @@ internal static class CaLifecycle
             var data=Load();
             bool rollout=state.GetProperty("phase").GetString()=="activate";
             return Results.Ok(new { available=true, state, data.Revision,data.Policy,waiting=data.Waiting.Where(x=>Now-x.At<86400).Select(x=>new{x.Name,x.User,id=Hash(Encoding.ASCII.GetBytes(x.Key)),x.At}).ToArray(), proposal=Proposal(state),
-                devices=data.Devices.Select(d=>new {d.Name,d.Status,d.Fingerprint,d.Sequence,d.Seen,d.Network,d.Heartbeat,d.Diagnostic,d.Tested,pending=d.Pending!="" && Now-d.Requested<900,
+                devices=data.Devices.Select(d=>new {d.Name,d.User,d.Status,d.Fingerprint,d.Sequence,d.Seen,d.Network,d.Heartbeat,d.Diagnostic,d.Tested,pending=d.Pending!="" && Now-d.Requested<900,
                     id=Hash(Encoding.ASCII.GetBytes(d.Key)),ready=rollout && Ready(d,state)}).ToArray(),
                 history=data.History.TakeLast(20).Reverse().ToArray() });
         }
@@ -123,7 +123,7 @@ internal static class CaLifecycle
                 {
                     if(File.Exists(Base+"queue/"+proposal)||data.Devices.Any(x=>x.Key==pending.Key||x.Name.Equals(pending.Name,StringComparison.OrdinalIgnoreCase)))
                         return Results.Conflict(new {error="已有同名设备或正在切换 CA"});
-                    data.Devices.Add(new(pending.Name,pending.Key));
+                    data.Devices.Add(new(pending.Name,pending.Key,User:pending.User,Subject:pending.Subject));
                 }
                 data.Waiting.Remove(pending);
                 Save(data);
@@ -229,7 +229,7 @@ internal static class CaLifecycle
     }
 
     // The download contains a one-use invitation, never an enrolled device token.
-    internal static IResult Installer(HttpContext ctx)
+    internal static IResult Installer(HttpContext ctx,bool pairing=false)
     {
         ctx.Response.Headers.CacheControl="no-store";
         var sub=ctx.User.FindFirstValue("sub");
@@ -244,15 +244,19 @@ internal static class CaLifecycle
         var key=File.ReadAllBytes(Base+"signing.pem");
         var state=State();
         if(state.GetProperty("pin").GetString()!=Hash(key))return Results.Conflict();
-        var code=Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
+        var code=Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(pairing?16:32));
+        // Separate namespaces keep personal downloads valid during pairing.
+        var ticket=pairing?Hash(Encoding.ASCII.GetBytes("pair:"+code)):code;
+        var subject=(pairing?"pair:":"")+sub;
         lock(Gate)
         {
             var data=Load();
-            data.Invitations.RemoveAll(x=>x.Until<=Now || x.Subject==sub);
+            data.Invitations.RemoveAll(x=>x.Until<=Now || x.Subject==subject);
             if(data.Invitations.Count>=5000)return Results.StatusCode(429);
-            data.Invitations.Add(new(sub,ctx.User.FindFirstValue("preferred_username")??sub,Hash(Encoding.ASCII.GetBytes(code)),Now+86400));
+            data.Invitations.Add(new(subject,ctx.User.FindFirstValue("preferred_username")??sub,Hash(Encoding.ASCII.GetBytes(ticket)),Now+(pairing?600:86400)));
             Save(data);
         }
+        if(pairing)return Results.Ok(new {code});
         var body=JsonSerializer.SerializeToUtf8Bytes(new {invite=code,portal="https://"+ctx.Request.Host.Value,
             pin=Hash(key),key,minimum=state.TryGetProperty("distributed",out var v)?v.GetInt64():1L});
         using var output=new MemoryStream();
@@ -273,10 +277,13 @@ internal static class CaLifecycle
             if(invite==null)return Results.Unauthorized();
             data.Waiting.RemoveAll(x=>Now-x.At>=86400);
             bool existing=data.Devices.Any(d=>d.Key==input.Key);
-            if(!existing&&!data.Waiting.Any(x=>x.Key==input.Key))
+            var prior=data.Waiting.FirstOrDefault(x=>x.Key==input.Key);
+            var owner=invite.Subject.StartsWith("pair:",StringComparison.Ordinal)?invite.Subject[5..]:invite.Subject;
+            if(prior!=null && (prior.Subject!=owner || prior.Name!=input.Name))return Results.Conflict();
+            if(!existing&&prior==null)
             {
                 if(data.Waiting.Count>=1000)return Results.Conflict();
-                data.Waiting.Add(new(input.Name,input.Key,Now,invite.User));
+                data.Waiting.Add(new(input.Name,input.Key,Now,invite.User,owner));
             }
             data.Invitations.Remove(invite);
             Save(data);

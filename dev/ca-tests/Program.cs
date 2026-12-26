@@ -107,6 +107,23 @@ Expect(Apply(join),401);
 var waiting=JsonSerializer.SerializeToElement(((IValueHttpResult)Status()).Value).GetProperty("waiting")[0];
 Expect(Admin("a","accept",waiting.GetProperty("id").GetString()!),200);
 Expect(Admin("a","accept",waiting.GetProperty("id").GetString()!),409);
+string PairTicket(){
+    var result=Installer(ctx,true);
+    var code=JsonSerializer.SerializeToElement(((IValueHttpResult)result).Value).GetProperty("code").GetString();
+    return Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.ASCII.GetBytes("pair:"+code)));
+}
+var shared=new Join("pc-02",new string('c',64),PairTicket());
+var next=PairTicket();
+Expect(Apply(shared),401);
+shared=shared with {Invite=next};
+Expect(Apply(shared),204);
+Expect(Apply(shared),401);
+ctx.User=new ClaimsPrincipal(new ClaimsIdentity(new[]{new Claim("sub","other")},"test"));
+Expect(Apply(shared with {Invite=PairTicket()}),409);
+var pending=JsonSerializer.SerializeToElement(((IValueHttpResult)Status()).Value).GetProperty("waiting")[0];
+Expect(Admin("a","accept",pending.GetProperty("id").GetString()!),200);
+if(!JsonSerializer.Serialize(((IValueHttpResult)Status()).Value).Contains("\"User\":\"employee\""))throw new Exception("Missing owner");
+Console.WriteLine("PASS: pairing replacement, replay, conflicting owner and approval");
 Console.WriteLine("PASS: personal installer, replay prevention, approvals, policy distribution and withdrawal");
 Console.WriteLine("PASS: distinct approvals, device authentication and coverage gates");
 Directory.SetCurrentDirectory(Path.GetTempPath());

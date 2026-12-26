@@ -34,7 +34,7 @@ func TestAutomaticVPN(t *testing.T) {
 }
 
 func TestTunnelLifecycle(t *testing.T) {
-	p := Policy{"wg0", "10.8.0.0/24", "corp.test", "10.0.0.11", "10.0.0.16", "10.0.0.11", "", "", false, "", "", false, false, "", ""}
+	p := Policy{Interface: "wg0", CIDR: "10.8.0.0/24", Domain: "corp.test", Primary: "10.0.0.11", Secondary: "10.0.0.16", PortalIP: "10.0.0.11"}
 	host := "portal.corp.test"
 	if !validPolicy(p, host) || validPolicy(p, "notcorp.test") {
 		t.Fatal("suffix")

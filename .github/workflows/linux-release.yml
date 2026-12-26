@@ -495,8 +495,8 @@ jobs:
           $package = (Resolve-Path $subdir).Path
           if ($env:SCENARIO -eq 'upgrade') {
             $old = "$package\previous.msi"
-            Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/richiewen8/TrustForge/releases/download/v0.3.3/TrustForgeEndpoint-0.3.3-x64.msi' -OutFile $old
-            if ((Get-FileHash $old).Hash -ne '08a9798105b89583fd3bad10a75c92a10b36e5bf54377b19ff9c43aba7a6908b') { throw 'Unexpected previous MSI' }
+            Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/richiewen8/TrustForge/releases/download/v0.3.4/TrustForgeEndpoint-0.3.4-x64.msi' -OutFile $old
+            if ((Get-FileHash $old).Hash -ne '4a3d41968bcafa8ee6351c7c9bcf8e378b896070625e3268fad423b8cbaaaa92') { throw 'Unexpected previous MSI' }
           }
           dotnet run --project checkout/dev/ca-tests/ca-tests.csproj --no-launch-profile
           if ($LASTEXITCODE) { throw 'API tests failed' }

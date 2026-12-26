@@ -27,6 +27,13 @@ async function editTest() {
     await vm.runInContext("act('settings',service.id)",context);
     await submit({...form,renew:'no'});
     assert.equal(sent.renewalEnabled,false);
+    await vm.runInContext(`users={rows:[{id:"test",username:"xiaoming",enabled:true}]};
+      api=async()=>({state:{onboarding:{address:"192.168.77.11",portal:"https://portal.corp.test",sha256:"ab".repeat(32)}}});
+      act("onboard","test")`,context);
+    assert.match(fields,/xiaoming/);
+    assert.match(fields,/192\.168\.77\.11/);
+    assert.ok(fields.includes("ab".repeat(32)));
+    assert.ok(!fields.includes("invite="));
     assert.ok(!('name' in sent));
     vm.runInContext("model={inventory:{archives:[]}}; resourceScan={rows:[{id:'fixture',status:'ok',zone:'example.internal',value:service.host}]}",context);
     await vm.runInContext("act('life-archive',service.id)",context);

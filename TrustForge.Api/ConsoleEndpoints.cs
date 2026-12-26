@@ -82,6 +82,8 @@ internal static class ConsoleEndpoints
 
         api.MapGet("/ca", CaCenter.Status).RequireAuthorization("CertificateReader");
 
+        api.MapPost("/workspace/pair", (HttpContext ctx)=>CaLifecycle.Installer(ctx,true))
+            .RequireAuthorization(policy => policy.RequireAuthenticatedUser().RequireClaim("azp","tf-portal"));
         api.MapPost("/workspace/installer", (HttpContext ctx)=>CaLifecycle.Installer(ctx))
             .RequireAuthorization(policy => policy.RequireAuthenticatedUser().RequireClaim("azp","tf-portal"));
         api.MapGet("/workspace", (ClaimsPrincipal user, HttpContext ctx) =>

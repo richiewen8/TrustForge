@@ -24,7 +24,12 @@ aside{background:#fff4df;border-left:4px solid #cd7600;padding:16px}
 a{color:#096959}a[download]{background:#096959;color:white;padding:10px 20px;border-radius:8px;display:inline-block;text-decoration:none}
 code{overflow-wrap:anywhere}section{border-top:1px solid #dde5ef;margin-top:24px}
 </style><main><header>TrustForge　/　首次接入</header>
-<h1>安装内网根证书 · Install the root CA</h1>
+<h1>员工首次接入 · Employee setup</h1>
+<aside>本页不登录。先通过公司可信渠道取得 IT 通知，核对下载文件的完整 SHA-256 后再运行。<br>Never enter credentials here. Verify the file against the SHA-256 sent separately by IT before running it.</aside>
+<p><a href="/TrustForge-Setup.exe" download>下载 Windows x64 安装程序 · Download</a></p>
+<p>连接内网或 VPN，安装后在 HTTPS 工作台登录，生成设备配对码，填入安装窗口，等待 IT 批准。</p>
+<p>Connect to your office network or VPN. Sign in at the HTTPS workspace, generate a pairing code and paste it into Setup for IT approval.</p>
+<h2>手动安装根证书 · Install the root CA</h2>
 <details lang="en"><summary>English instructions</summary>
 <aside>This HTTP page and download can be modified in transit. Obtain the expected SHA-256 fingerprint and verification steps independently from your administrator. Never enter credentials here.</aside>
 <p>Save root.cer first. Verify the SHA-256 of the entire DER file against the trusted fingerprint. Stop if you cannot verify it. After verification, install it in the trusted root store. For Linux, convert DER to PEM before updating the trust store. Reopen your browser and check the HTTPS site.</p></details>
@@ -60,6 +65,22 @@ if ! grep -Fq '# TrustForge CA bootstrap' "$site"; then
     [[ $line =~ ^[0-9]+$ ]] || exit 1
     sed -e "${line}r $tmp/locations" -e "${line}d" "$site" >"$tmp/new"
     install -m 0644 "$tmp/new" "$site"
+fi
+# Match IPv4 literals only in the port 80 block. Keep the named HTTPS site unchanged.
+if ! grep -Fq 'location = /TrustForge-Setup.exe' "$site"; then
+    awk -v domain="$domain" '
+        !done && $1=="server_name" && $2==domain";" {
+            print "    server_name " domain " ~^[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+$;"
+            done=1
+            next
+        }
+        /location = \/root[.]cer/ {
+            print "    location = /TrustForge-Setup.exe { default_type application/octet-stream; try_files $uri =404; }"
+        }
+        {print}
+        END {if(!done) exit 1}
+    ' "$site" >"$tmp/ip"
+    install -m 0644 "$tmp/ip" "$site"
 fi
 rollback(){
     cp -p "$tmp/original" "$site"

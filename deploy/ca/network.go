@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -38,6 +39,7 @@ type Policy struct {
 	OpenVPNNative    bool
 	Mode             string
 	vendor           string
+	bootstrap        bool
 }
 type Binding struct {
 	Policy
@@ -386,6 +388,29 @@ func (ops networkOps) selectVPN(p Policy, r *Report) (Policy, *net.Interface, er
 	return selected, found, nil
 }
 
+// Only the initial Windows policy can fall back to a directly attached office LAN.
+// Confirm the workspace identity even on an unrelated LAN with the same subnet.
+func officeLink(p Policy, host string) *net.Interface {
+	conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 4 * time.Second}, "tcp", net.JoinHostPort(p.PortalIP, "443"),
+		&tls.Config{ServerName: host, MinVersion: tls.VersionTLS12})
+	if err != nil {
+		return nil
+	}
+	defer conn.Close()
+	local, _, _ := net.SplitHostPort(conn.LocalAddr().String())
+	interfaces, _ := net.Interfaces()
+	for _, link := range interfaces {
+		addrs, _ := link.Addrs()
+		for _, addr := range addrs {
+			ip, prefix, err := net.ParseCIDR(addr.String())
+			if err == nil && ip.String() == local && prefix.Contains(net.ParseIP(p.PortalIP)) {
+				return &link
+			}
+		}
+	}
+	return nil
+}
+
 func (ops networkOps) reconcile(dir string, p Policy, host string, r *Report, disabled bool) error {
 	path := filepath.Join(dir, "binding.json")
 	var old Binding
@@ -400,7 +425,15 @@ func (ops networkOps) reconcile(dir string, p Policy, host string, r *Report, di
 	automatic := p.Interface == "auto" || p.Mode != ""
 	var link *net.Interface
 	if !disabled {
+		initial := p.bootstrap
 		p, link, err = ops.selectVPN(p, r)
+		if initial && err == nil && link == nil && r.VPN == "" {
+			p.bootstrap = false
+			link = officeLink(p, host)
+			if link != nil {
+				r.Adapter = link.Name
+			}
+		}
 		if err != nil {
 			r.VPN = "multiple"
 			link = nil
@@ -433,7 +466,9 @@ func (ops networkOps) reconcile(dir string, p Policy, host string, r *Report, di
 	if p.Mode == "auto" && !exists && ops.probe(host, p.PortalIP, "", nil) {
 		r.System = true
 		r.Mode = "native"
-		r.VPN += "-native"
+		if r.VPN != "" {
+			r.VPN += "-native"
+		}
 		return nil
 	}
 	r.Primary = ops.probe(host, p.PortalIP, p.Primary, link)
@@ -472,9 +507,14 @@ func network(dir string, cfg Config, action string) error {
 	}
 	var p Policy
 	data, e := os.ReadFile(filepath.Join(dir, "network.json"))
+	if os.IsNotExist(e) && runtime.GOOS == "windows" {
+		data, e = os.ReadFile(filepath.Join(dir, "bootstrap.json"))
+		p.bootstrap = e == nil
+	}
 	var current Distribution
 	cache := filepath.Join(dir, "managed.json")
 	if raw, err := os.ReadFile(cache); err == nil {
+		p.bootstrap = false
 		if json.Unmarshal(raw, &current) != nil || current.Revision < 1 {
 			return errors.New("invalid managed policy")
 		}
