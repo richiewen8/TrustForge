@@ -73,6 +73,23 @@ Expect(Network(net,req,req.HttpContext.Response),200);
 Expect(Network(net with {Revision=1},req,req.HttpContext.Response),204);
 Expect(Admin("a","withdraw",""),200);
 Expect(Network(net with {Revision=1},req,req.HttpContext.Response),200);
+var multi=new SplitDns("corp.test","192.168.77.11","192.168.77.11",Mode:"auto",
+    SangforInterface:"auto",SangforCIDR:"auto",HuaweiInterface:"SecoClient",HuaweiCIDR:"10.12.0.0/16");
+IResult Publish(SplitDns p)=>Submit(new("policy",JsonSerializer.Serialize(p)),ctx.User,logs,ctx.Response);
+Expect(Publish(multi with {Mode="unknown"}),400);
+Expect(Publish(multi with {HuaweiCIDR="auto"}),400);
+Expect(Publish(multi with {SangforCIDR="10.1.2.3/16"}),400);
+Expect(Publish(multi with {SangforInterface=""}),400);
+foreach(var mode in new[]{"native","managed","auto"})Expect(Publish(multi with { Mode=mode }),200);
+var legacy=(IValueHttpResult)Network(net,req,req.HttpContext.Response);
+if(!JsonSerializer.Serialize(legacy.Value).Contains("upgradeRequired"))throw new Exception("legacy policy");
+req.Headers["X-TrustForge-Policy"]="2";
+foreach(var os in new[]{"windows","linux"}){
+    var result=Network(net with { OS=os },req,req.HttpContext.Response);
+    Expect(result,200);
+    if(!JsonSerializer.Serialize(((IValueHttpResult)result).Value).Contains("SecoClient"))throw new Exception("missing profile");
+}
+Expect(Admin("a","withdraw",""),200);
 File.WriteAllText("EndpointSetup.exe","MZfixture");
 File.WriteAllText("signing.pem","test public key");
 var pin=Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes("signing.pem")));

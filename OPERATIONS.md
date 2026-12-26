@@ -1,10 +1,38 @@
 # TrustForge operations manual
 
-## v0.3.2 Windows 员工自助安装
+## v0.3.3 企业 VPN 与 DNS 分流
+
+### 升级顺序
+
+1. 按「现有服务器离线升级」更新平台。新版一键安装包已包含两端程序、管理员 MSI 和个人安装模板。升级不会自动发布策略。先保持现有 VPN 原生解析可用。
+2. 已安装 v0.3.2 的员工从原工作台重新下载个人安装程序并原位运行，保留设备配置。先升级终端再发布新模式。旧策略继续按原设置执行。v0.3.2 员工端收到新模式会撤回旧分流，升级后会重新拉取。v0.3.1 本地策略需由管理员迁移。
+3. Linux 使用下文的管理员安装流程，明确需要集中管理时，在安装目录执行 `sudo bash install-linux.sh --managed-dns`。升级保留已启用标记。默认 Linux 和 Windows Server 不订阅。Linux 分流需要 systemd-resolved 和独立的 VPN 接口。
+4. 首次注册、更新和撤回都需要能访问受信任的工作台 HTTPS。外出前在公司内网完成首次同步。断网期间继续使用已缓存策略。设备凭据只用于本机上报与拉取，不授予发布权限。
+
+### 统一工作台 → 终端管理中心 → 统一下发策略
+
+| 模式 | 行为 |
+|---|---|
+| 自动识别（新策略默认） | 匹配单条隧道时，若系统解析工作台得到预期 IPv4，沿用现有解析。否则验证企业 DNS 经隧道返回预期地址后再接管。已有自己的规则时持续探测主备，避免把自己的解析误判为原生。断开重连后重新判断。 |
+| VPN 原生接管 | 清理 TrustForge 旧绑定，保留 VPN 配置，只检查系统解析。适用于已下发分流的 OpenVPN Access Server。 |
+| TrustForge 接管 | 经匹配网卡验证主备 DNS 后，仅配置企业后缀。优先主 DNS，主不可达时使用可用的备用 DNS。已有外部冲突规则时暂停，不强行替换。 |
+
+示例域名 `trustforge.internal`，工作台 IP 和主 DNS 均填 `192.168.77.11`，备用留空。不要将离线签名机当作备用 DNS。OpenVPN 可将网卡填为 `auto`，地址池填为 `172.27.224.0/20` 或 `auto`。客户端上报的 /22、/32 等表示本机地址前缀，不代表网关完整地址池。无需通配符或协议前缀。
+
+每家 VPN 的网卡与地址池可都填 auto，清空两项则停用该配置。Windows 匹配 OpenVPN、TAP、DCO、带 OpenVPN 标记的 Wintun、Sangfor/EasyConnect、SecoClient 或带 VPN/虚拟标记的华为网卡。Linux 按 tun、tap、ovpn、openvpn、sangfor、easyconnect、secoclient、huaweivpn 等接口前缀匹配。通用 tun/TAP 无法可靠区分厂商，必要时停用重叠配置，指定实际网卡全名及规范 IPv4 CIDR。仅有浏览器代理且没有独立网卡的 SSL VPN 不支持自动接管。多隧道匹配时清理旧绑定并报告冲突。
+
+### 试点与回退
+
+- 策略面向全部订阅终端，先在测试环境验证。等待网络任务执行两轮，刷新查看版本、网卡和实际模式，点击「一键诊断」检查系统解析与 HTTPS。自动模式的系统解析检查不能证明所有域名的流量路径。
+- Windows 连接后用 `Find-NetRoute -RemoteIPAddress 192.168.77.11` 核对路由，用 `Resolve-DnsName portal.trustforge.internal -Type A -DnsOnly -NoHostsFile` 验证系统分流。再查一个允许访问的外部域名。通过 `Get-DnsClientNrptRule` 检查 TrustForge 标记。Linux 使用 `resolvectl status` 和 `resolvectl query portal.trustforge.internal`。
+- 断开 VPN 后等下一轮任务，确认本产品规则清理，原有策略仍在。重连后检查恢复。在测试网关闭 VPN 原生下发再验证自动回退，保留到企业 DNS 的路由和 UDP/TCP 53 访问。主备切换需两台可用的企业 DNS。
+- 后台「撤回」在下次成功拉取后清理本产品规则，不恢复旧手动文件。终端失联时按下文停用任务并执行 restore。建议每个厂商、驱动和网关版本分别试点。
+
+## Windows 员工自助安装
 
 ### 获取安装包
 
-管理员先按本文「现有服务器离线升级」部署 v0.3.2，确认 `sudo trustforge-ca status` 中的 pin 与离线机签名公钥的 SHA256 一致。全新服务器请先按「根证书轮换和终端分发」完成初始化。统一工作台按登录用户生成安装包，GitHub 发布的是完整 Linux 包、管理员 MSI、源码和校验文件。不要分发一体机包内的 EndpointSetup.exe 模板，它没有邀请信息。
+管理员先按本文「现有服务器离线升级」部署 v0.3.3，确认 `sudo trustforge-ca status` 中的 pin 与离线机签名公钥的 SHA256 一致。全新服务器请先按「根证书轮换和终端分发」完成初始化。统一工作台按登录用户生成安装包，GitHub 发布的是完整 Linux 包、管理员 MSI、源码和校验文件。不要分发一体机包内的 EndpointSetup.exe 模板，它没有邀请信息。
 
 ### 发给员工的通知
 
@@ -13,10 +41,10 @@
 ### IT 上线与验收
 
 1. 升级一体机并确认已有离线公钥固定。工作台要能通过受信任的 HTTPS 打开，Windows 本地计算机也应信任企业根 CA。首次接入请在内网完成，可先用企业组策略部署根证书。个人安装包未经 Authenticode 签名，如执行策略要求签名，应先走组织软件审批流程。不能通过跳过 HTTPS 校验引导信任。
-2. 工作台登录用户通过 POST 下载专属安装程序。仅最新一份邀请有效，期限 24 小时，一次使用。程序内含 x64 MSI、平台地址和公开签名公钥，不含现有设备令牌或 CA 私钥。新设备在本机生成凭据，后台仅接收摘要。此前用同一工作台、同一公钥登记的电脑保留原有设备身份与证书代次。升级期间不要删除 ProgramData 中的原文件。集中 DNS 只向 Windows 工作站开放。Windows Server 安装个人包也不会启用员工 DNS，服务器请使用后文管理员部署方式。
+2. 工作台登录用户通过 POST 下载专属安装程序。仅最新一份邀请有效，期限 24 小时，一次使用。程序内含 x64 MSI、平台地址和公开签名公钥，不含现有设备令牌或 CA 私钥。新设备在本机生成凭据，后台仅接收摘要。此前用同一工作台、同一公钥登记的电脑保留原有设备身份与证书代次。升级期间不要删除 ProgramData 中的原文件。Windows 员工模式仅用于工作站。Windows Server 安装个人包也不会启用员工 DNS，服务器请使用后文管理员部署方式。
 3. 初次安装进入「终端管理中心 → 待确认的办公电脑」。请通过独立渠道核对申请人、设备名称与编号，再批准。待确认请求保留 24 小时，未批准前不能获取策略或 CA 更新。批准后保留电脑在内网约两分钟，确认回报；证书检查仍遵循原计划。已批准的设备纳入根证书切换覆盖率，退役按双人审批流程注销。
-4. 「统一下发策略」填写企业后缀、工作台 IP、主 DNS、可选备用 DNS。当前示例域名 trustforge.internal，工作台和主 DNS 均为 10.0.0.11，备用留空。10.0.0.14 是离线签名机，不要用于 DNS。选择 auto 和仅诊断，观察网卡、网段及策略版本，再切换为启用企业分流。网卡须启用且有 IPv4 地址，按 OpenVPN、TAP-Windows、DCO 或带 OpenVPN 标识的 Wintun 匹配。多个候选会暂停接管。初次接管需通过隧道验证内网 DNS 返回的工作台 IP。显示的网段来自本机地址和掩码，/32、/30 等不代表服务器完整地址池。需要强制限定时仅由 IT 在后台填写一次网关实际 CIDR。
-5. 统一策略作用于通过员工安装程序启用的 Windows 电脑。通过 HTTPS 和设备凭据拉取，独立于 CA 签名包。策略缓存到 managed.json，断开 VPN 在本机清理规则。员工电脑的统一配置优先于手动配置；如需深信服或华为专用手动策略，保留管理员安装方式。后台撤回后，下次成功通信时停止分流，不会自动恢复旧手动文件。完全离线的设备需重新联网才能收到新版本。紧急处理先停用网络任务并按下文 restore。
+4. 按本文开头「统一工作台 → 终端管理中心 → 统一下发策略」配置并验证，旧版本升级时核对企业 IP。
+5. 集中策略缓存到 managed.json，优先于手动 network.json，独立于 CA 签名包。
 6. 在测试电脑上分别验证新装、原位升级、撤回和断开重连，并确认服务器未被接管。员工不需要复制 config.json、signing.pem、network.json 或运行 PowerShell。不要把管理员部署目录打包发给员工。
 
 ### 升级和故障处理
@@ -492,10 +520,10 @@ sudo sha256sum /var/www/trustforge-ca/root.cer
 
 ```bash
 cd ~
-sha256sum -c trustforge-0.3.2-linux.tar.gz.sha256 &&
+sha256sum -c trustforge-0.3.3-linux.tar.gz.sha256 &&
 update=$(mktemp -d "$HOME/trustforge-update.XXXXXXXX") &&
-tar -xzf trustforge-0.3.2-linux.tar.gz -C "$update" &&
-cd "$update/trustforge-0.3.2-linux" &&
+tar -xzf trustforge-0.3.3-linux.tar.gz -C "$update" &&
+cd "$update/trustforge-0.3.3-linux" &&
 sudo bash deploy/upgrade-ca.sh
 ```
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 [[ $EUID == 0 ]] || { echo 'Use sudo'; exit 1; }
+[[ $# == 0 || ( $# == 1 && $1 == --managed-dns ) ]] || { echo 'Usage: install-linux.sh [--managed-dns]'; exit 1; }
 cd "$(dirname "$0")"
 test -x /usr/sbin/update-ca-certificates
 test -x /usr/bin/openssl
@@ -14,6 +15,9 @@ fi
 if [[ $PWD != /etc/trustforge-agent ]]; then
     install -m 0600 config.json signing.pem /etc/trustforge-agent/
     if [[ -f network.json ]]; then install -m 0600 network.json /etc/trustforge-agent/; fi
+fi
+if [[ ${1:-} == --managed-dns ]]; then
+    install -m 0600 /dev/null /etc/trustforge-agent/employee.enabled
 fi
 install -m 0755 trustforge-agent /usr/local/sbin/trustforge-agent
 cat >/etc/systemd/system/trustforge-agent.service <<'EOF'

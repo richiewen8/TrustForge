@@ -33,6 +33,8 @@ const icon=k=>'<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d=
 const btn=(a,label,id='',style='link')=>'<button type="button" class="'+style+'" data-action="'+a+'" data-id="'+esc(id)+'">'+esc(label)+'</button>';
 const tag=(label,tone='')=>'<span class="tag '+tone+'">'+esc(label)+'</span>';
 const date=x=>x?new Date(x).toLocaleString('zh-CN',{hour12:false}):'—';
+const policyModes={auto:'自动识别',native:'VPN 原生接管',managed:'TrustForge 接管'};
+const policyMode=p=>p.mode||(p.openVPNNative===undefined?'auto':p.openVPNNative?'native':'managed');
 const field=(key,label,value='',type='text',attrs='required')=>'<label>'+label+'<input name="'+key+'" type="'+type+'" value="'+esc(value)+'" '+attrs+'></label>';
 const select=(key,label,options,current)=>'<label>'+label+'<select required name="'+key+'">'+Object.entries(options).map(([v,t])=>'<option value="'+esc(v)+'" '+(v===current?'selected':'')+'>'+esc(t)+'</option>').join('')+'</select></label>';
 const table=(title,head,rows,tools='',empty='暂无数据')=>'<section class="panel"><div class="bar"><h2>'+esc(title)+'</h2>'+tools+'</div><div class="scroll"><table><thead><tr>'+head.split('|').map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+rows.join('')+'</tbody></table></div>'+(!rows.length?'<div class="empty">'+esc(empty)+'</div>':'')+'</section>';
@@ -375,18 +377,18 @@ function recoveryPanel(actions){
 }
 function endpointPanel(actions,search){
  if(!lifecycle?.available)return '<div class="notice">请先启用 CA 生命周期管理。</div>';
- const ds=lifecycle.devices, vpn={openvpn:'OpenVPN',sangfor:'深信服 SSL VPN',huawei:'华为防火墙 VPN',multiple:'多个隧道同时连接'}, modes={native:'仅诊断',primary:'主 DNS',secondary:'备用 DNS',offline:'未匹配 VPN',disabled:'未配置分流',conflict:'配置冲突',unreachable:'主备均不可达'};
+ const ds=lifecycle.devices, vpn={openvpn:'OpenVPN',sangfor:'深信服 SSL VPN',huawei:'华为防火墙 VPN',multiple:'多个隧道同时连接'}, modes={native:'VPN 原生',primary:'主 DNS',secondary:'备用 DNS',offline:'未匹配 VPN',disabled:'未配置分流',conflict:'配置冲突',unreachable:'主备均不可达'};
  const recent=d=>d.heartbeat*1000>Date.now()-600000;
  const check=(name,ok)=>tag(name+(ok?' ✓':' ×'),ok?'good':'bad');
  actions.innerHTML=btn('go','刷新','endpoints')+btn('networkPolicy','手动策略')+btn('publishPolicy','统一下发策略','','primary')+btn('rotation','登记设备','enroll','primary');
  const p=lifecycle.policy;
- return table('办公终端策略','版本|域名 / 模式|DNS|操作',[row('v'+(lifecycle.revision||0),p?esc(p.domain)+' · '+(p.openVPNNative?'仅诊断':'分流'):'未启用',p?esc([p.primary,p.secondary].filter(Boolean).join(' / ')):'—',p?btn('withdrawPolicy','撤回'):'—')])+
+ return table('办公终端策略','版本|域名 / 模式|DNS|操作',[row('v'+(lifecycle.revision||0),p?esc(p.domain)+' · '+esc(policyModes[policyMode(p)]):'未启用',p?esc([p.primary,p.secondary].filter(Boolean).join(' / ')):'—',p?btn('withdrawPolicy','撤回'):'—')])+
  ((lifecycle.waiting||[]).length?table('待确认的办公电脑','申请人|计算机名|设备编号|操作',lifecycle.waiting.map(d=>row(esc(d.user),esc(d.name),esc(d.id.slice(0,12)),btn('accept','批准',d.id)+btn('reject','拒绝',d.id)))):'')+
  table('终端 · '+ds.filter(recent).length+' / '+ds.length+' 最近 10 分钟在线','设备 / 系统|VPN 分流|DNS 探测|最近网络回报|最近诊断|操作',ds.map(d=>{
   const n=d.network,t=d.diagnostic;
   return row('<strong>'+esc(d.name)+'</strong><small>'+esc(n?.os||'未回报')+(n?.revision?' · v'+esc(n.revision):'')+'</small>',
    n?esc(vpn[n.vpn?.replace('-native','')]||'')+'<small>'+esc([n.adapter,n.prefix].filter(Boolean).join(' · '))+'</small>'+tag(modes[n.mode],['native','primary'].includes(n.mode)?'good':'warn'):'—',
-   ['primary','secondary','unreachable'].includes(n?.mode)?check('主',n.primary)+(n.hasBackup?check('备',n.secondary):''):'—',
+   n?.mode==='native'?check('系统解析',n.system):['primary','secondary','unreachable'].includes(n?.mode)?check('主',n.primary)+(n.hasBackup?check('备',n.secondary):''):'—',
    n?date(d.heartbeat*1000)+(recent(d)?'':tag('已过期','warn')):'等待新版客户端',
    d.pending?'等待终端响应':t?check('系统解析',t.system)+check('HTTPS',t.https)+'<small>'+date(d.tested*1000)+'</small>':'—',
    (d.pending?'':btn('diagnoseEndpoint','一键诊断',d.id))+btn('retireCA','注销',d.id));
@@ -595,12 +597,16 @@ async function act(a,id){
  });
  if(a==='publishPolicy'){
   const p=lifecycle.policy||{};
-  return modal('统一下发 OpenVPN 策略',field('domain','企业域名',p.domain||location.hostname.split('.').slice(1).join('.'))+
+  const vendors=[['OpenVPN','interface','cidr'],['深信服 SSL VPN','sangforInterface','sangforCIDR'],['华为 VPN','huaweiInterface','huaweiCIDR']];
+  return modal('统一下发 VPN 策略',
+   select('mode','DNS 管理模式',policyModes,policyMode(p))+
+   '<p>自动识别优先使用能正确解析工作台的系统 DNS。VPN 原生接管只监测。TrustForge 接管先验证隧道 DNS，遇到已有冲突规则时暂停。</p>'+
+   field('domain','企业域名',p.domain||location.hostname.split('.').slice(1).join('.'))+
    field('portalIP','工作台 IPv4',p.portalIP)+field('primary','主 DNS',p.primary)+field('secondary','备用 DNS（可选）',p.secondary,'text','')+
-   field('cidr','VPN 地址池（auto 自动识别本机地址，或指定 CIDR）',p.cidr||'auto')+
-   select('mode','管理模式',{native:'仅诊断',split:'启用企业分流'},p.openVPNNative===false?'split':'native')+
-   '<p>应用于新版 Windows 办公终端。自动检测网卡，不修改服务器 DNS。请先用仅诊断模式核对终端上报的网段。</p>','发布到办公电脑',async d=>{
-    d.openVPNNative=d.mode==='native';delete d.mode;d.interface='auto';
+   '<p>网卡和地址池均可填 auto。指定网卡全名时请填写实际 CIDR。两项同时留空可停用该厂商。</p>'+
+   vendors.map(([name,i,c])=>'<fieldset><legend>'+name+'</legend>'+field(i,'网卡',p[i]??'auto','text','maxlength="128"')+field(c,'地址池',p[c]??'auto','text','maxlength="18"')+'</fieldset>').join('')+
+   '<p>仅用于已启用集中管理的终端。请先升级客户端至 v0.3.3，旧版收到新模式会撤回分流。</p>','发布策略',async d=>{
+    for(const [,i,c] of vendors){d[i]=d[i].trim();d[c]=d[c].trim()}
     const result=await api('admin/ca-lifecycle','POST',{action:'policy',value:JSON.stringify(d)});
     return '已发布策略 v'+result.revision;
    });

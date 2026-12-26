@@ -21,7 +21,7 @@ import (
 	"time"
 )
 
-// The local administrator, never a device response, selects the trusted tunnel and servers.
+// An empty Mode preserves the per-profile native flags of pre-0.3.3 policies.
 type Policy struct {
 	Interface        string
 	CIDR             string
@@ -36,6 +36,8 @@ type Policy struct {
 	HuaweiCIDR       string
 	HuaweiNative     bool
 	OpenVPNNative    bool
+	Mode             string
+	vendor           string
 }
 type Binding struct {
 	Policy
@@ -43,8 +45,9 @@ type Binding struct {
 	Server string
 }
 type Distribution struct {
-	Revision int64
-	Policy   *Policy
+	Revision        int64
+	Policy          *Policy
+	UpgradeRequired bool
 }
 type Report struct {
 	Revision                          int64
@@ -70,18 +73,27 @@ func (p Policy) tunnels() []tunnel {
 	}
 }
 func validPolicy(p Policy, host string) bool {
+	switch p.Mode {
+	case "", "native", "auto", "managed":
+	default:
+		return false
+	}
 	seen := map[string][]netip.Prefix{}
 	for _, t := range p.tunnels() {
 		if t.iface == "" && t.cidr == "" && !t.native {
 			continue
 		}
-		if t.name == "openvpn" && t.iface == "auto" && t.cidr == "auto" {
-			seen["auto"] = nil
+		if t.iface == "auto" && t.cidr == "auto" {
+			seen[t.name+"-auto"] = nil
 			continue
 		}
 		prefix, e := netip.ParsePrefix(t.cidr)
 		if e != nil || !prefix.Addr().Is4() || prefix.Bits() < 8 || prefix != prefix.Masked() || t.iface == "" || len(t.iface) > 128 || strings.ContainsAny(t.iface, "\x00\r\n") {
 			return false
+		}
+		if t.iface == "auto" {
+			seen[t.name+"-auto"] = nil
+			continue
 		}
 		for _, other := range seen[t.iface] {
 			if prefix.Overlaps(other) {
@@ -227,7 +239,7 @@ type networkOps struct {
 	empty  func(int) error
 }
 
-func autoIndexes() (map[int]bool, error) {
+func autoIndexes(vendor string) (map[int]bool, error) {
 	indexes := map[int]bool{}
 	if runtime.GOOS != "windows" {
 		return indexes, nil
@@ -235,8 +247,16 @@ func autoIndexes() (map[int]bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	ps := filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+	// Only fixed, local expressions are passed to PowerShell. Vendor aliases can be localized.
+	filter := `$_.InterfaceDescription -match 'OpenVPN|TAP-Windows|ovpn-dco' -or ($_.InterfaceDescription -match 'Wintun' -and $_.Name -match 'OpenVPN|ovpn')`
+	switch vendor {
+	case "sangfor":
+		filter = `($_.InterfaceDescription+' '+$_.Name) -match 'Sangfor|EasyConnect|深信服'`
+	case "huawei":
+		filter = `($_.InterfaceDescription+' '+$_.Name) -match 'SecoClient|((Huawei|华为).*(VPN|Virtual|Tunnel|虚拟))'`
+	}
 	out, e := exec.CommandContext(ctx, ps, "-NoProfile", "-NonInteractive", "-Command",
-		`$ErrorActionPreference='Stop'; Get-NetAdapter -IncludeHidden | Where-Object { $_.InterfaceDescription -match 'OpenVPN|TAP-Windows|ovpn-dco' -or ($_.InterfaceDescription -match 'Wintun' -and $_.Name -match 'OpenVPN|ovpn') } | ForEach-Object { $_.ifIndex }`).Output()
+		`$ErrorActionPreference='Stop'; Get-NetAdapter -IncludeHidden | Where-Object { `+filter+` } | ForEach-Object { $_.ifIndex }`).Output()
 	if e != nil {
 		return nil, e
 	}
@@ -250,9 +270,16 @@ func autoIndexes() (map[int]bool, error) {
 	return indexes, nil
 }
 
-func autoCandidate(i net.Interface, indexes map[int]bool) bool {
+func autoCandidate(i net.Interface, indexes map[int]bool, vendor string) bool {
 	if runtime.GOOS == "windows" {
 		return indexes[i.Index]
+	}
+	name := strings.ToLower(i.Name)
+	switch vendor {
+	case "sangfor":
+		return strings.HasPrefix(name, "sangfor") || strings.HasPrefix(name, "easyconnect")
+	case "huawei":
+		return strings.HasPrefix(name, "secoclient") || strings.HasPrefix(name, "huaweivpn")
 	}
 	return strings.HasPrefix(i.Name, "tun") || strings.HasPrefix(i.Name, "tap") || strings.HasPrefix(i.Name, "ovpn") || strings.HasPrefix(i.Name, "openvpn")
 }
@@ -276,13 +303,13 @@ func detect(p Policy) (*net.Interface, error) {
 	var found *net.Interface
 	var indexes map[int]bool
 	if p.Interface == "auto" {
-		indexes, e = autoIndexes()
+		indexes, e = autoIndexes(p.vendor)
 		if e != nil {
 			return nil, e
 		}
 	}
 	for _, i := range ifaces {
-		if p.Interface == "auto" && !autoCandidate(i, indexes) {
+		if p.Interface == "auto" && !autoCandidate(i, indexes, p.vendor) {
 			continue
 		}
 		if p.Interface != "auto" && i.Name != p.Interface {
@@ -294,7 +321,7 @@ func detect(p Policy) (*net.Interface, error) {
 		}
 		if matchTunnel(p, i, addrs) {
 			if found != nil {
-				return nil, errors.New("multiple OpenVPN adapters")
+				return nil, errors.New("multiple VPN adapters")
 			}
 			found = &i
 		}
@@ -325,7 +352,7 @@ func (ops networkOps) selectVPN(p Policy, r *Report) (Policy, *net.Interface, er
 		if t.iface == "" {
 			continue
 		}
-		candidate := Policy{Interface: t.iface, CIDR: t.cidr, Primary: p.Primary, Secondary: p.Secondary, Domain: p.Domain, PortalIP: p.PortalIP}
+		candidate := Policy{vendor: t.name, Mode: p.Mode, Interface: t.iface, CIDR: t.cidr, Primary: p.Primary, Secondary: p.Secondary, Domain: p.Domain, PortalIP: p.PortalIP}
 		link, err := ops.detect(candidate)
 		if err != nil {
 			return p, nil, err
@@ -349,7 +376,8 @@ func (ops networkOps) selectVPN(p Policy, r *Report) (Policy, *net.Interface, er
 				}
 			}
 		}
-		selected, found, r.VPN, native = candidate, link, t.name, t.native
+		candidate.vendor = ""
+		selected, found, r.VPN, native = candidate, link, t.name, p.Mode == "native" || (p.Mode == "" && t.native)
 	}
 	if native {
 		r.VPN += "-native"
@@ -369,7 +397,7 @@ func (ops networkOps) reconcile(dir string, p Policy, host string, r *Report, di
 	if !exists && !os.IsNotExist(err) {
 		return err
 	}
-	automatic := p.Interface == "auto"
+	automatic := p.Interface == "auto" || p.Mode != ""
 	var link *net.Interface
 	if !disabled {
 		p, link, err = ops.selectVPN(p, r)
@@ -394,10 +422,18 @@ func (ops networkOps) reconcile(dir string, p Policy, host string, r *Report, di
 		}
 		if strings.HasSuffix(r.VPN, "-native") {
 			r.Mode = "native"
+			r.System = ops.probe(host, p.PortalIP, "", nil)
 		}
 		if disabled {
 			r.Mode = "disabled"
 		}
+		return nil
+	}
+	// Never mistake our own active NRPT/resolved binding for a working native resolver.
+	if p.Mode == "auto" && !exists && ops.probe(host, p.PortalIP, "", nil) {
+		r.System = true
+		r.Mode = "native"
+		r.VPN += "-native"
 		return nil
 	}
 	r.Primary = ops.probe(host, p.PortalIP, p.Primary, link)
@@ -441,6 +477,9 @@ func network(dir string, cfg Config, action string) error {
 	if raw, err := os.ReadFile(cache); err == nil {
 		if json.Unmarshal(raw, &current) != nil || current.Revision < 1 {
 			return errors.New("invalid managed policy")
+		}
+		if current.UpgradeRequired {
+			current.Revision = 0
 		}
 		if current.Policy == nil {
 			e = os.ErrNotExist
@@ -507,9 +546,9 @@ func network(dir string, cfg Config, action string) error {
 			return err
 		}
 		_, employeeErr := os.Stat(filepath.Join(dir, "employee.enabled"))
-		managed := runtime.GOOS == "windows" && employeeErr == nil
+		managed := employeeErr == nil
 		if managed {
-			req.Header.Set("X-TrustForge-Policy", "1")
+			req.Header.Set("X-TrustForge-Policy", "2")
 		}
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Authorization", "Device "+cfg.Token)
@@ -522,7 +561,7 @@ func network(dir string, cfg Config, action string) error {
 			var next Distribution
 			body, err := io.ReadAll(io.LimitReader(resp.Body, 4097))
 			if err != nil || len(body) > 4096 || json.Unmarshal(body, &next) != nil || next.Revision <= current.Revision ||
-				(next.Policy != nil && (!validPolicy(*next.Policy, base.Hostname()) || next.Policy.Interface != "auto" || next.Policy.SangforInterface != "" || next.Policy.HuaweiInterface != "")) {
+				(next.Policy != nil && (!validPolicy(*next.Policy, base.Hostname()))) {
 				return errors.New("invalid managed DNS policy")
 			}
 			if err = save(cache, body); err != nil {

@@ -34,7 +34,7 @@ func TestAutomaticVPN(t *testing.T) {
 }
 
 func TestTunnelLifecycle(t *testing.T) {
-	p := Policy{"wg0", "10.8.0.0/24", "corp.test", "10.0.0.11", "10.0.0.16", "10.0.0.11", "", "", false, "", "", false, false}
+	p := Policy{"wg0", "10.8.0.0/24", "corp.test", "10.0.0.11", "10.0.0.16", "10.0.0.11", "", "", false, "", "", false, false, "", ""}
 	host := "portal.corp.test"
 	if !validPolicy(p, host) || validPolicy(p, "notcorp.test") {
 		t.Fatal("suffix")
@@ -133,6 +133,66 @@ func TestVPNProfiles(t *testing.T) {
 	p.SangforCIDR = "0.0.0.0/0"
 	if validPolicy(p, "portal.corp.test") {
 		t.Fatal("invalid address pool")
+	}
+}
+
+func TestEnterpriseModes(t *testing.T) {
+	for _, vendor := range []string{"openvpn", "sangfor", "huawei"} {
+		t.Run(vendor, func(t *testing.T) {
+			p := Policy{Interface: "auto", CIDR: "auto", SangforInterface: "auto", SangforCIDR: "auto", HuaweiInterface: "auto", HuaweiCIDR: "auto", Mode: "auto", Domain: "corp.test", Primary: "192.168.77.11", PortalIP: "192.168.77.11"}
+			const host = "portal.corp.test"
+			if !validPolicy(p, host) {
+				t.Fatal("auto profiles")
+			}
+			dir := t.TempDir()
+			link := &net.Interface{Index: 23, Name: "VPN"}
+			system, dns, owned := true, true, false
+			ops := networkOps{
+				detect: func(q Policy) (*net.Interface, error) {
+					if q.vendor == vendor {
+						return link, nil
+					}
+					return nil, nil
+				},
+				probe: func(_, _, server string, _ *net.Interface) bool {
+					if server == "" {
+						return system
+					}
+					return dns
+				},
+				apply: func(_ Binding, remove bool) error { owned = !remove; return nil },
+				empty: func(int) error { return nil },
+			}
+			// Fixed pools keep this test independent of the host's actual interfaces.
+			p.CIDR = "172.27.224.0/20"
+			p.SangforCIDR = p.CIDR
+			p.HuaweiCIDR = p.CIDR
+			check := func(want string, rule bool) {
+				t.Helper()
+				r := Report{}
+				if e := ops.reconcile(dir, p, host, &r, false); e != nil || r.Mode != want || owned != rule {
+					t.Fatal(e, r, owned)
+				}
+			}
+			check("native", false)
+			system = false
+			dns = false
+			check("unreachable", false)
+			dns = true
+			check("primary", true)
+			system = true
+			check("primary", true)
+			p.Mode = "native"
+			check("native", false)
+			p.Mode = "managed"
+			check("primary", true)
+			link = nil
+			check("offline", false)
+			p.Mode = "bogus"
+			if validPolicy(p, host) {
+				t.Fatal("invalid mode accepted")
+			}
+		})
 	}
 }
 

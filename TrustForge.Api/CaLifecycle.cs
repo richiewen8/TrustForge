@@ -28,7 +28,8 @@ internal static class CaLifecycle
     internal sealed record Join(string Name,string Key,string Invite);
     sealed record Applicant(string Name,string Key,long At,string User);
     sealed record Invitation(string Subject,string User,string Hash,long Until);
-    internal sealed record SplitDns(string Domain,string PortalIP,string Primary,string Secondary="",string CIDR="auto",bool OpenVPNNative=true,string Interface="auto");
+    internal sealed record SplitDns(string Domain,string PortalIP,string Primary,string Secondary="",string CIDR="auto",bool OpenVPNNative=true,string Interface="auto",
+        string Mode="",string SangforInterface="",string SangforCIDR="",string HuaweiInterface="",string HuaweiCIDR="");
     sealed class Registry
     {
         public long Revision {get;set;}
@@ -123,7 +124,7 @@ internal static class CaLifecycle
                     try {policy=JsonSerializer.Deserialize<SplitDns>(input.Value,Json);}
                     catch(JsonException){return Results.BadRequest();}
                     if(policy==null || !Valid(policy,response.HttpContext.Request.Host.Host))
-                        return Results.BadRequest(new {error="请核对工作台域名、DNS 地址和 OpenVPN 网段"});
+                        return Results.BadRequest(new {error="请核对工作台域名、DNS 地址、接管模式和每组 VPN 网卡及地址池"});
                 }
                 data.Policy=policy;
                 data.Revision++;
@@ -195,12 +196,21 @@ internal static class CaLifecycle
     {
         static bool IP(string? value)=>System.Net.IPAddress.TryParse(value,out var ip)&&ip.ToString()==value&&
             ip.AddressFamily==System.Net.Sockets.AddressFamily.InterNetwork && ip.GetAddressBytes()[0] is >0 and <224 and not 127;
+        static bool Profile(string? adapter,string? pool) =>
+            adapter=="" && pool=="" || adapter is { Length: >0 and <=128 } && !adapter.Any(char.IsControl) &&
+            adapter.Trim()==adapter && (adapter=="auto" && pool=="auto" ||
+            System.Net.IPNetwork.TryParse(pool,out var network) && network.PrefixLength>=8 &&
+            network.ToString()==pool && IP(network.BaseAddress.ToString()));
+        var profiles=new[]{(p.Interface,p.CIDR),(p.SangforInterface,p.SangforCIDR),(p.HuaweiInterface,p.HuaweiCIDR)};
+        if(!profiles.All(t=>Profile(t.Item1,t.Item2)) || !profiles.Any(t=>t.Item1!=""))return false;
+        if(p.Mode=="" && (p.Interface!="auto" || p.SangforInterface!="" || p.HuaweiInterface!=""))return false;
+        var explicitProfiles=profiles.Where(t=>t.Item1 is not ("" or "auto")).ToArray();
+        if(explicitProfiles.Select(t=>t.Item1).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=explicitProfiles.Length)return false;
         return p.Domain is {Length:>2 and <=253} && p.Domain.Contains('.') &&
             Uri.CheckHostName(p.Domain)==UriHostNameType.Dns && p.Domain==p.Domain.ToLowerInvariant() &&
             host.EndsWith("."+p.Domain,StringComparison.OrdinalIgnoreCase) &&
             IP(p.PortalIP)&&IP(p.Primary)&&(p.Secondary==""||IP(p.Secondary))&&p.Primary!=p.Secondary &&
-            p.Interface=="auto" && (p.CIDR=="auto" || System.Net.IPNetwork.TryParse(p.CIDR,out var network) &&
-            network.PrefixLength>=8 && network.ToString()==p.CIDR && IP(network.BaseAddress.ToString()));
+            p.Mode is ("" or "auto" or "native" or "managed");
     }
 
     // The download contains a one-use invitation, never an enrolled device token.
@@ -288,15 +298,21 @@ internal static class CaLifecycle
                 return Results.StatusCode(202);
             }
             if(input.Ticket!="" || Now-device.Heartbeat>=240 || device.Network?.Revision!=input.Revision || device.Network?.Prefix!=input.Prefix || device.Network?.Adapter!=input.Adapter || device.Network?.HasBackup!=input.HasBackup || device.Network?.VPN!=input.VPN || device.Network?.Mode!=input.Mode ||
-                device.Network?.Primary!=input.Primary || device.Network?.Secondary!=input.Secondary)
+                device.Network?.System!=input.System || device.Network?.Primary!=input.Primary || device.Network?.Secondary!=input.Secondary)
             {
                 data.Devices[i]=device with { Network=input with {Ticket=""},Heartbeat=Now };
                 Save(data);
             }
-            if(input.OS=="windows" && data.Revision>input.Revision && request.Headers["X-TrustForge-Policy"]=="1")
+            // Older Windows clients only understand OpenVPN. Withdraw instead of silently
+            // interpreting a multi-vendor/auto policy as permission to change DNS.
+            var protocol=request.Headers["X-TrustForge-Policy"].ToString();
+            if(data.Revision>input.Revision && (protocol=="2" || (protocol=="1" && input.OS=="windows")))
             {
                 response.Headers.CacheControl="no-store";
-                return Results.Ok(new {data.Revision,data.Policy});
+                var policy=data.Policy;
+                if(protocol=="1" && policy is { Mode: not "" })
+                    return Results.Ok(new {data.Revision,policy=(SplitDns?)null,upgradeRequired=true});
+                return Results.Ok(new {data.Revision,policy});
             }
             return Results.NoContent();
         }
