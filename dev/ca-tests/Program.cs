@@ -89,6 +89,9 @@ foreach(var os in new[]{"windows","linux"}){
     Expect(result,200);
     if(!JsonSerializer.Serialize(((IValueHttpResult)result).Value).Contains("SecoClient"))throw new Exception("missing profile");
 }
+CaLifecycle.MovePolicy("192.168.77.11","192.168.77.21");
+var changed=JsonSerializer.Serialize(((IValueHttpResult)Status()).Value);
+if(!changed.Contains("192.168.77.21") || changed.Contains("192.168.77.11"))throw new Exception("policy address migration");
 Expect(Admin("a","withdraw",""),200);
 File.WriteAllText("EndpointSetup.exe","MZfixture");
 File.WriteAllText("signing.pem","test public key");

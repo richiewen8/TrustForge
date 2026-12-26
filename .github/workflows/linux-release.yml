@@ -148,6 +148,20 @@ jobs:
               echo "base image $base resolved to $before"
           fi
 
+      - name: Exercise lifecycle upgrade and DNS compensation in a disposable PostgreSQL instance
+        run: |
+          database=$(docker run -d --rm -e POSTGRES_DB=tflifetest -e POSTGRES_HOST_AUTH_METHOD=trust postgres:17 -p 55439 -c listen_addresses=127.0.0.1)
+          trap 'docker stop "$database" >/dev/null || true' EXIT
+          for _ in {1..60}; do
+            if docker exec "$database" pg_isready -U postgres -h 127.0.0.1 -p 55439; then break; fi
+            sleep 1
+          done
+          docker run --rm --network "container:$database" -v "$PWD/TrustForge/dev/lifecycle-tests:/suite:ro" trustforge-build:ci bash -ec '
+            mkdir -p TrustForge/dev/lifecycle-tests
+            cp /suite/*.cs /suite/*.csproj TrustForge/dev/lifecycle-tests/
+            dotnet run --project TrustForge/dev/lifecycle-tests/LifecycleTests.csproj -c Release --no-launch-profile -p:NuGetAudit=false
+          '
+
       - name: Extract the publish output
         run: |
           publish=$RUNNER_TEMP/publish
@@ -481,8 +495,8 @@ jobs:
           $package = (Resolve-Path $subdir).Path
           if ($env:SCENARIO -eq 'upgrade') {
             $old = "$package\previous.msi"
-            Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/richiewen8/TrustForge/releases/download/v0.3.2/TrustForgeEndpoint-0.3.2-x64.msi' -OutFile $old
-            if ((Get-FileHash $old).Hash -ne 'f55aabd2261db0cde5643375770f17c869863347b9c8f36e58bc0493da95b268') { throw 'Unexpected previous MSI' }
+            Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/richiewen8/TrustForge/releases/download/v0.3.3/TrustForgeEndpoint-0.3.3-x64.msi' -OutFile $old
+            if ((Get-FileHash $old).Hash -ne '08a9798105b89583fd3bad10a75c92a10b36e5bf54377b19ff9c43aba7a6908b') { throw 'Unexpected previous MSI' }
           }
           dotnet run --project checkout/dev/ca-tests/ca-tests.csproj --no-launch-profile
           if ($LASTEXITCODE) { throw 'API tests failed' }

@@ -74,6 +74,7 @@ public sealed class ConsoleStore(IDbContextFactory<TrustForgeDbContext> factory)
             .Select(j => new { j.Id, j.ServiceId, Automatic = j.RequestedBy == "renewal-scheduler", j.CreatedAt, j.FinishedAt, j.State, j.FailureStage, j.FailureSummary })
             .ToListAsync(ct);
         return new {
+            Archives = await LifecycleStore.Archives(db).ToArrayAsync(ct),
             Services = services.Select(PostgresManagedServiceStore.ToDomain),
             Certificates = certificates,
             Jobs = jobs.Select(j => new { j.Id, j.ServiceId, j.Automatic, j.CreatedAt, j.FinishedAt,
@@ -85,6 +86,9 @@ public sealed class ConsoleStore(IDbContextFactory<TrustForgeDbContext> factory)
         string? name = null, string? owner = null, string? environment = null, DateTimeOffset? updatedAt = null)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
+        await using var tx=await db.Database.BeginTransactionAsync(ct);
+        await db.Database.ExecuteSqlInterpolatedAsync($"SELECT id FROM managed_services WHERE id={id} FOR UPDATE",ct);
+        if(await LifecycleStore.Archives(db).AnyAsync(a=>a.Id==id,ct)) return false;
         var target = db.ManagedServices.Where(s => s.Id == id);
         if (updatedAt.HasValue) target = target.Where(s => s.UpdatedAt == updatedAt.Value);
         var count = await target.ExecuteUpdateAsync(set => set
@@ -95,6 +99,7 @@ public sealed class ConsoleStore(IDbContextFactory<TrustForgeDbContext> factory)
             .SetProperty(s => s.RenewalEnabled, renewal)
             .SetProperty(s => s.RenewalLeadTime, lead)
             .SetProperty(s => s.UpdatedAt, DateTimeOffset.UtcNow), ct);
+        await tx.CommitAsync(ct);
         return count == 1;
     }
 }

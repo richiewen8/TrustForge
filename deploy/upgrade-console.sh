@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Offline console overlay for v0.1.1 all-in-one installations. No schema changes.
+# Offline console overlay for v0.1.1 all-in-one installations. Apply additive database migrations before activation.
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 if [[ -f ../MANIFEST.json && -f ../app/TrustForge.dll ]]; then
@@ -23,7 +23,7 @@ env_file=/etc/trustforge/trustforge.env
 state=/var/lib/trustforge/install.json
 old=$(readlink -f "$app/current")
 [[ $old == "$app/"* && -f $old/TrustForge.dll ]] || tf_die "当前应用目录不符"
-grep -Eq '"packageVersion": "(0[.]1[.][12345]|0[.]2[.][01]|0[.]3[.][012])"' "$state" || tf_die "仅支持 v0.1.1 至 v0.1.5、v0.2.x 或 v0.3.x 安装包"
+grep -Eq '"packageVersion": "(0[.]1[.][12345]|0[.]2[.][01]|0[.]3[.][01234])"' "$state" || tf_die "仅支持 v0.1.1 至 v0.1.5、v0.2.x 或 v0.3.x 安装包"
 if [[ $old == "$app/0.1.1-8874473-"* ]]; then
     setup_users=1
 else
@@ -52,6 +52,7 @@ fi
 for file in TrustForge.dll TrustForge.Persistence.dll; do
     install -m 0444 -o root -g root "$payload/$file" "$new/$file"
 done
+# trustforge.service applies additive migrations through ExecStartPre.
 activate() {
     ln -s "$1" "$app/.console-$stamp" || return 1
     mv -Tf "$app/.console-$stamp" "$app/current" || return 1

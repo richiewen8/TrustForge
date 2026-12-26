@@ -5,11 +5,11 @@ using System.Text.RegularExpressions;
 namespace TrustForge.Api;
 
 internal sealed record ConsoleRecord(string Zone, string Name, string Type, string Value, int Ttl, string Action, string? Previous);
-internal sealed record ZoneEntry(string Name, string Type, string? Value, uint Ttl, bool Locked);
+internal sealed record ZoneEntry(string Name, string Type, string? Value, uint Ttl, bool Locked, bool Disabled=false);
 
 public sealed partial class TechnitiumDnsChallengeProvider
 {
-    internal async Task<IResult> ConsoleRecordsAsync(string zone, ConsoleRecord? change, CancellationToken ct)
+    internal async Task<IResult> ConsoleRecordsAsync(string zone, ConsoleRecord? change, CancellationToken ct, bool primaryMove=false)
     {
         if (string.IsNullOrWhiteSpace(zone) || !_options.AllowedZones.Contains(zone, StringComparer.OrdinalIgnoreCase))
             return Results.Forbid();
@@ -28,7 +28,8 @@ public sealed partial class TechnitiumDnsChallengeProvider
                 if (key is null || !r.GetProperty("rData").TryGetProperty(key, out var value)) continue;
                 var name = r.GetProperty("name").GetString() ?? "";
                 items.Add(new ZoneEntry(name, type!, value.GetString(), r.GetProperty("ttl").GetUInt32(),
-                    Protected(name, zone) || r.TryGetProperty("disabled", out var disabled) && disabled.GetBoolean()));
+                    Protected(name, zone) || r.TryGetProperty("disabled", out var disabled) && disabled.GetBoolean(),
+                    r.TryGetProperty("disabled", out var off) && off.GetBoolean()));
             }
             return Results.Ok(items);
         }
@@ -38,7 +39,7 @@ public sealed partial class TechnitiumDnsChallengeProvider
         string owner = change.Name.TrimEnd('.').ToLowerInvariant();
         if (owner.Length > 253 || !Regex.IsMatch(owner, @"^[a-z0-9_-]{1,63}(\.[a-z0-9_-]{1,63})*$")
             || !(owner.Equals(zone, StringComparison.OrdinalIgnoreCase) || owner.EndsWith("." + zone, StringComparison.OrdinalIgnoreCase))
-            || Protected(owner, zone)) return Results.BadRequest(new { error = "域名无效、区域不匹配或记录受保护" });
+            || (Protected(owner, zone) && !primaryMove)) return Results.BadRequest(new { error = "域名无效、区域不匹配或记录受保护" });
         if (change.Action != "delete" && change.Ttl < 1) return Results.BadRequest();
         form.Remove("listZone");
         form["domain"] = owner;

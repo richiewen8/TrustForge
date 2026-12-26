@@ -72,6 +72,18 @@ if ((builder.Configuration.GetValue<bool>("CertificateJobs:Worker:Enabled") || s
 builder.Services.AddSingleton<DnsServerHostedService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<DnsServerHostedService>());
 
+if(args is ["--move-primary",var oldAddress,var newAddress])
+{
+    builder.Services.AddConsoleServices();
+    await using var cli=builder.Build();
+    await using var scope=cli.Services.CreateAsyncScope();
+    var manager=scope.ServiceProvider.GetRequiredService<ServiceLifecycleManager>();
+    var result=await manager.Run(new("primary",null,oldAddress,newAddress),"local-console",CancellationToken.None,true);
+    Console.WriteLine(JsonSerializer.Serialize(((IValueHttpResult)result).Value));
+    Environment.ExitCode=result is IStatusCodeHttpResult {StatusCode:200}?0:1;
+    return;
+}
+
 if (runMigrations)
 {
     WebApplication migrationApp = builder.Build();

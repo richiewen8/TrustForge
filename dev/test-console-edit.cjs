@@ -28,6 +28,19 @@ async function editTest() {
     await submit({...form,renew:'no'});
     assert.equal(sent.renewalEnabled,false);
     assert.ok(!('name' in sent));
+    vm.runInContext("model={inventory:{archives:[]}}; resourceScan={rows:[{id:'fixture',status:'ok',zone:'example.internal',value:service.host}]}",context);
+    await vm.runInContext("act('life-archive',service.id)",context);
+    assert.match(fields,/归档并删除解析/);
+    await assert.rejects(()=>submit({confirm:'other'}));
+    context.sendChange=async(path,method,body)=>{sent={path,method,...body};return {message:'ok'}};
+    vm.runInContext('api=sendChange',context);
+    await submit({confirm:service.name,choice:'detach'});
+    assert.equal(sent.action,'detach');
+    assert.equal(sent.expected,service.host);
+    assert.equal(sent.updatedAt,service.updatedAt);
+    assert.equal(sent.path,'admin/services/lifecycle');
+    vm.runInContext("model.inventory.archives.push({id:service.id})",context);
+    assert.equal(vm.runInContext("currentServices().length",context),0);
 }
 
 function dnsTest() {

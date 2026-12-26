@@ -64,6 +64,21 @@ internal static class CaLifecycle
         File.Move(tmp,FileName,true);
     }
 
+    internal static void MovePolicy(string oldIp,string newIp)
+    {
+        lock(Gate){
+            var data=Load();
+            if(data.Policy is not {} p)return;
+            var next=p with {PortalIP=p.PortalIP==oldIp?newIp:p.PortalIP,
+                Primary=p.Primary==oldIp?newIp:p.Primary,Secondary=p.Secondary==oldIp?newIp:p.Secondary};
+            if(next==p)return;
+            if(next.Primary==next.Secondary)throw new InvalidOperationException();
+            data.Policy=next;
+            data.Revision++;
+            Save(data);
+        }
+    }
+
     static JsonElement State() => JsonSerializer.Deserialize<JsonElement>(File.ReadAllBytes(Base+"status.json"));
     static bool Ready(Device device, JsonElement state) =>
         device.Status=="installed" && device.Sequence==state.GetProperty("counter").GetInt64()

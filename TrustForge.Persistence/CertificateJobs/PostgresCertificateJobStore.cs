@@ -40,6 +40,9 @@ public sealed class PostgresCertificateJobStore(IDbContextFactory<TrustForgeDbCo
     {
         await using TrustForgeDbContext db = await contextFactory.CreateDbContextAsync(cancellationToken);
         await using IDbContextTransaction transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        await db.Database.ExecuteSqlInterpolatedAsync($"SELECT id FROM managed_services WHERE id={job.ServiceId} FOR SHARE",cancellationToken);
+        if(await LifecycleStore.Archives(db).AnyAsync(a=>a.Id==job.ServiceId,cancellationToken))
+            throw new CertificateJobActiveConflictException(job.ServiceId);
         db.CertificateJobs.Add(ToRecord(job));
         try
         {

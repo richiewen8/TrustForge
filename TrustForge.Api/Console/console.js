@@ -39,6 +39,12 @@ const field=(key,label,value='',type='text',attrs='required')=>'<label>'+label+'
 const select=(key,label,options,current)=>'<label>'+label+'<select required name="'+key+'">'+Object.entries(options).map(([v,t])=>'<option value="'+esc(v)+'" '+(v===current?'selected':'')+'>'+esc(t)+'</option>').join('')+'</select></label>';
 const table=(title,head,rows,tools='',empty='暂无数据')=>'<section class="panel"><div class="bar"><h2>'+esc(title)+'</h2>'+tools+'</div><div class="scroll"><table><thead><tr>'+head.split('|').map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+rows.join('')+'</tbody></table></div>'+(!rows.length?'<div class="empty">'+esc(empty)+'</div>':'')+'</section>';
 const row=(...cells)=>'<tr>'+cells.map(c=>'<td class="wrap">'+c+'</td>').join('')+'</tr>';
+let resourceScan=null;
+const archived=id=>model?.inventory?.archives?.find(x=>x.id===id);
+const currentServices=()=>services.filter(s=>!archived(s.id));
+const stateLabels={ok:'解析匹配',missing:'解析缺失',mismatch:'地址不一致',complex:'多记录或受保护',shared:'共享或多域名',manual:'需人工核对',core:'平台服务'};
+const operations={realign:'按登记地址修复',repair:'修复解析',move:'变更 IP',archive:'归档并保留解析',detach:'归档并删除解析',restore:'恢复服务',retire:'永久退役',primary:'平台 IP 迁移'};
+const resource=id=>resourceScan?.rows.find(x=>x.id===id);
 const nameOf=s=>'<strong>'+esc(s.name)+'</strong><small>'+esc(s.sans.join(' · '))+'</small>';
 function toast(text){clearTimeout(timer);$('#toast').textContent=text;$('#toast').hidden=false;timer=setTimeout(()=>$('#toast').hidden=true,5000)}
 function reset(){
@@ -214,6 +220,11 @@ async function load(){
   if(page==='ca'){
    const status=await api('ca');if(id!==epoch)return;ca=status;
   }
+  if(admin&&page==='server'){
+   resourceScan=null;
+   try{const scan=await api('admin/services/lifecycle');if(id!==epoch)return;resourceScan=scan}
+   catch(e){if(id!==epoch)return;toast('资源扫描失败：'+e.message)}
+  }
   if(page==='dns'){
    const stats=await api('admin/dns/overview');if(id!==epoch)return;dnsStats=stats;
    if(!m.zones.includes(zone))zone=m.zones[0];
@@ -240,13 +251,13 @@ const applications={'trustforge-web':'TrustForge · 审计员',nextcloud:'Nextcl
 const delivery={Delivered:'已投递',Pending:'待投递',Failed:'投递失败'};
 const abnormal=r=>!!r&&(r.error||r.issues.length||r.live.some(x=>x.issues.length));
 function healthPanel(actions,search){
- const results=services.map(s=>health.get(s.id)).filter(Boolean);
- const total=services.length,errors=results.filter(abnormal).length,active=results.filter(r=>r.running).length;
+ const results=currentServices().map(s=>health.get(s.id)).filter(Boolean);
+ const total=currentServices().length,errors=results.filter(abnormal).length,active=results.filter(r=>r.running).length;
  actions.innerHTML=scanning?tag('正在检查 '+results.length+' / '+total,'warn'):btn('inspect','检查全部服务器','','primary');
  const summary=[['server','已检查',results.length+' / '+total],['health','需要处理',errors],['jobs','任务进行中',active],
   ['renew','已启用 30 天续期',results.filter(r=>r.enabled&&r.renewalEnabled&&r.leadDays===30).length]];
  const metrics='<div class="metrics">'+summary.map(([k,label,n])=>'<div class="metric">'+icon(k)+label+'<b>'+n+'</b></div>').join('')+'</div>';
- const rows=services.map(s=>{
+ const rows=currentServices().map(s=>{
   const r=health.get(s.id);
   const check=scanning?'':btn('inspect','检查',s.id);
   if(!r||r.error)return row(nameOf(s),r?tag(r.error,'bad'):tag(scanning?'检查中':'待检查'),'—','—','—',check);
@@ -269,7 +280,7 @@ function healthPanel(actions,search){
 }
 async function inspectAll(id){
  if(scanning)return;
- const run=++scan,queue=services.filter(s=>!id||s.id===id);
+ const run=++scan,queue=currentServices().filter(s=>!id||s.id===id);
  scanning=true;
  for(const s of queue)health.delete(s.id);
  function paint(){
@@ -423,12 +434,12 @@ function render(){
   if(operator)actions.innerHTML=btn('issue','＋ 申请证书','','primary');
   if(page==='home'){
    actions.innerHTML+=btn('go','证书健康检查','health');
-   const risks=certs.filter(c=>certStatus(c)[1]!=='good').length;
-   html+='<div class="metrics">'+[['server','托管服务',services.length,'按部署目标统计'],['cert','已部署证书',certs.length,'当前部署版本'],['renew','自动续期',services.filter(s=>s.enabled&&s.renewalEnabled).length,'已启用的服务'],['jobs','需要关注',risks,'临近到期、过期或吊销']].map(([k,t,n,h])=>'<div class="metric">'+icon(k)+t+'<b>'+n+'</b><small>'+h+'</small></div>').join('')+'</div>';
+   const risks=certs.filter(c=>!archived(c.serviceId)&&certStatus(c)[1]!=='good').length;
+   html+='<div class="metrics">'+[['server','托管服务',currentServices().length,'按部署目标统计'],['cert','已部署证书',certs.filter(c=>!archived(c.serviceId)).length,'当前部署版本'],['renew','自动续期',services.filter(s=>s.enabled&&s.renewalEnabled).length,'已启用的服务'],['jobs','需要关注',risks,'临近到期、过期或吊销']].map(([k,t,n,h])=>'<div class="metric">'+icon(k)+t+'<b>'+n+'</b><small>'+h+'</small></div>').join('')+'</div>';
   }
-  const list=services.map(s=>[s,certs.find(c=>c.serviceId===s.id)]).sort((a,b)=>(Date.parse(a[1]?.certificateNotAfter)||0)-(Date.parse(b[1]?.certificateNotAfter)||0));
+  const list=(page==='home'?currentServices():services).map(s=>[s,certs.find(c=>c.serviceId===s.id)]).sort((a,b)=>(Date.parse(a[1]?.certificateNotAfter)||0)-(Date.parse(b[1]?.certificateNotAfter)||0));
   html+=table(page==='home'?'证书概况':'全部证书','服务 / 域名|状态|到期时间|自动续期|操作',(page==='home'?list.slice(0,5):list).map(([s,c])=>
-   row(nameOf(s),tag(...certStatus(c)),date(c?.certificateNotAfter),s.enabled&&s.renewalEnabled?'已开启':'已关闭',
+   row(nameOf(s)+(archived(s.id)?tag(archived(s.id).retired?'已退役':'已归档'):''),tag(...certStatus(c)),date(c?.certificateNotAfter),s.enabled&&s.renewalEnabled?'已开启':'已关闭',
     (c?btn('details','详情',s.id)+btn('download','下载',c.jobId):'')+(operator&&s.enabled?btn('issue',c?'重新申请':'申请',s.id):'')+
     (admin&&c&&!c.revocation?btn('revoke','吊销',s.id,'link danger'):''))),page==='home'?btn('go','全部证书 →','cert'):search,'暂无托管服务，请先在服务器管理中登记服务');
  }
@@ -442,11 +453,26 @@ function render(){
  if(['home','jobs'].includes(page))html+=table('签发任务','服务|开始时间|进度|任务编号',(page==='home'?jobs.slice(0,4):jobs).map(j=>row(
   esc(services.find(s=>s.id===j.serviceId)?.name||j.serviceId),date(j.createdAt),tag(states[j.state]||j.state,!j.finishedAt?'warn':j.state==='Succeeded'?'good':'bad')+
   '<small>'+esc(j.failureStage)+' '+esc(j.failureSummary)+'</small>',esc(j.id))),page==='home'?btn('go','全部任务 →','jobs'):search);
- if(page==='renew')html+=table('续期策略','服务|服务状态|自动续期|提前时间|操作',services.map(s=>row(nameOf(s),s.enabled?'运行中':'已停用',tag(s.renewalEnabled?'已开启':'已关闭',s.renewalEnabled?'good':''),minutes(s)%1440===0?minutes(s)/1440+' 天':minutes(s)+' 分钟',operator?btn('settings','调整策略',s.id):'只读')),search);
+ if(page==='renew')html+=table('续期策略','服务|服务状态|自动续期|提前时间|操作',currentServices().map(s=>row(nameOf(s),s.enabled?'已启用':'已停用',tag(s.renewalEnabled?'已开启':'已关闭',s.renewalEnabled?'good':''),minutes(s)%1440===0?minutes(s)/1440+' 天':minutes(s)+' 分钟',operator?btn('settings','调整策略',s.id):'只读')),search);
  if(page==='server'){
-  actions.innerHTML=(admin?btn('dnsSetup','配置内网 DNS')+btn('httpsCheck','双向验证')+btn('enroll','＋ 一键接入','','primary'):'')+
+  actions.innerHTML=(admin?btn('go','扫描关联','server')+(resourceScan?btn('batchArchive','批量归档')+btn('primaryMove','平台 IP 迁移'):'')+btn('dnsSetup','配置内网 DNS')+btn('httpsCheck','双向验证')+btn('enroll','＋ 一键接入','','primary'):'')+
     (operator?btn('create','手动登记'):'');
-  html+=table('部署目标','服务 / 域名|SSH 地址|负责人 / 环境|状态|操作',services.map(s=>row(nameOf(s),esc(s.host)+':'+s.port,esc(s.owner)+'<small>'+esc(s.environment)+'</small>',tag(s.enabled?'已启用':'已停用',s.enabled?'good':''),btn('config','部署配置',s.id)+(operator?btn('connect','检查连接',s.id)+btn('edit','编辑',s.id):''))),search);
+  if(admin&&resourceScan){
+   const faults=currentServices().filter(s=>['missing','mismatch','complex','shared','manual'].includes(resource(s.id)?.status));
+   if(faults.length)html+=table('关联异常与待核对项','服务 / 域名|登记地址|当前解析|检查结果|处理',faults.map(s=>{
+    const x=resource(s.id);
+    return row(nameOf(s),esc(s.host),esc(x.value||'—'),tag(stateLabels[x.status],'warn'),
+     x.busy?'任务执行中':x.status==='missing'?btn('life-repair','一键修复',s.id):x.status==='mismatch'?btn('life-realign','修复解析',s.id)+btn('life-move','变更 IP',s.id):'请核对 DNS 和证书范围')
+   }));
+  }
+  html+=table('部署目标','服务 / 域名|SSH 地址|负责人 / 环境|状态|操作',currentServices().map(s=>row(nameOf(s),esc(s.host)+':'+s.port,esc(s.owner)+'<small>'+esc(s.environment)+'</small>',tag(s.enabled?'已启用':'已停用',s.enabled?'good':''),btn('config','部署配置',s.id)+(operator?btn('connect','检查连接',s.id)+btn('edit','编辑',s.id):'')+
+   (admin&&['ok','missing','mismatch'].includes(resource(s.id)?.status)?btn('life-move','变更 IP',s.id)+btn('life-archive','下线归档',s.id,'link danger'):''))),search);
+  if(model.inventory.archives?.length)html+=table('归档与退役','服务 / 域名|归档时间|原续期策略|状态|操作',services.filter(s=>archived(s.id)).map(s=>{
+   const item=archived(s.id),x=resource(s.id);
+   return row(nameOf(s),date(item.archivedAt),item.renew?'开启':'关闭',tag(item.retired?'已退役':'已归档'),
+    !admin||item.retired||!x?'—':btn('life-restore','恢复服务',s.id)+(x.needsRevocation?btn('revoke','吊销证书',s.id,'link danger'):btn('life-retire','永久退役',s.id,'link danger')))
+  }));
+  if(admin&&resourceScan?.events.length)html+=table('最近生命周期操作','时间|操作|内容|操作人',resourceScan.events.map(e=>row(date(e.occurredAt),esc(operations[e.operation]||e.operation),esc(e.detail),esc(e.actor))));
  }
  if(admin&&['jobs','server'].includes(page)&&model.checks?.length){
   const label=id=>id?services.find(s=>s.id===id)?.name||id:'主机 API';
@@ -584,6 +610,28 @@ function serviceForm(){
 function saveFile(blob,name){
  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),10000);
 }
+function lifecycleDialog(action,s,x){
+ if(!x||x.busy)throw Error('关联状态已变化或任务执行中，请稍后刷新');
+ const cert=certs.find(c=>c.serviceId===s.id);
+ const options=action==='detach'?{detach:operations.detach,dnsOnly:'仅删除解析，保留服务和续期'}:
+  action==='archive'&&x.status==='ok'?{archive:operations.archive,detach:operations.detach}:null;
+ const hint={realign:'核验登记主机后，将当前解析改回登记 IP。请确认该域名未使用反向代理或负载均衡。',move:'请先迁移业务主机。验证新地址 SSH 指纹和助手后更新登记与唯一 A 记录。',repair:'核对部署助手后，将使用登记地址补建 A 记录。',restore:'验证原服务器后恢复服务和原续期策略，缺失的解析会补建。',retire:'永久退役后不能恢复，仍保留历史。不会删除远端文件。'};
+ return modal(operations[action],nameOf(s)+'<p>SSH '+esc(s.host)+' · DNS '+esc(x.value||'缺失')+' · 续期'+(s.renewalEnabled?'已开启':'已关闭')+'</p>'+
+  '<p>证书 '+(cert?esc(certStatus(cert)[0])+' · '+date(cert.certificateNotAfter):'未部署')+'</p>'+
+  (options?select('choice','处理方式',options,action):'')+
+  (action==='move'?field('address','新业务 IPv4',x.status==='mismatch'?x.value:''):'')+
+  '<p>'+ (hint[action]||'归档停止签发、续期及巡检，保留证书和历史。吊销需单独确认。')+'</p>'+
+  (action==='repair'?'':field('confirm','输入服务名称确认')),'确认操作',async d=>{
+   if(action!=='repair'&&d.confirm!==s.name)throw Error('服务名称不匹配');
+   if(d.choice==='dnsOnly'){
+    const r=records.find(r=>r.type==='A'&&r.value===x.value&&r.name.toLowerCase()===s.sans[0].toLowerCase());
+    if(!r)throw Error('记录已变化');
+    await api('admin/dns','POST',{...r,zone:x.zone,action:'delete'});return '已仅删除 DNS 记录';
+   }
+   const result=await api('admin/services/lifecycle','POST',{action:d.choice||action,id:s.id,updatedAt:s.updatedAt,expected:x.value,address:d.address,confirm:s.name});
+   health.delete(s.id);return result.message;
+  });
+}
 async function act(a,id){
  if(a==='employeeSetup')return saveFile(await api('workspace/installer','POST',{}),'TrustForge-Setup.exe');
  if(a==='accept'||a==='reject'){
@@ -668,6 +716,30 @@ async function act(a,id){
  }
  const s=services.find(v=>v.id===id),c=certs.find(v=>v.serviceId===id),u=users.rows?.find(v=>v.id===id);
  const path='services/'+id;
+ if(a==='batchArchive'){
+  const candidates=currentServices().filter(s=>['missing','mismatch','ok'].includes(resource(s.id)?.status)&&!resource(s.id).busy);
+  if(!candidates.length)return toast('没有可归档的独立服务');
+  return modal('批量归档',candidates.map(s=>'<label><input type="checkbox" name="'+esc(s.id)+'">'+nameOf(s)+'</label>').join('')+
+   '<p>将逐项停止签发与自动续期，保留 DNS 和证书。失败项可在刷新后重试。</p>'+field('confirm','输入 ARCHIVE 确认'),'归档所选服务',async d=>{
+    const selected=candidates.filter(s=>d[s.id]);
+    if(!selected.length||d.confirm!=='ARCHIVE')throw Error('请选择服务并输入 ARCHIVE');
+    const failed=[];
+    for(const s of selected){
+     try{await api('admin/services/lifecycle','POST',{id:s.id,confirm:s.name,updatedAt:s.updatedAt,action:'archive',expected:resource(s.id).value});health.delete(s.id)}
+     catch{failed.push(s.name)}
+    }
+    return '已归档 '+(selected.length-failed.length)+' 项'+(failed.length?'，未完成：'+failed.join('、'):'');
+   });
+ }
+ if(a==='primaryMove'){
+  const hosts=resourceScan.platform;
+  if(!model.dnsServers.length||!hosts.length)throw Error('尚未识别到本机内网地址或主区域');
+  return modal('迁移平台 IP',table('核心 A 记录','域名|当前解析',hosts.map(h=>row(esc(h.name),esc(h.addresses.join(', ')||'缺失'))))+
+   select('address','已绑定的本机新地址',Object.fromEntries(model.dnsServers.map(v=>[v,v])),model.dnsServers[0])+
+   field('confirm','输入原 IPv4 确认迁移')+'<p>同时同步终端策略中引用的原 IP。请先保留新旧地址，核对管理网段。操作不改网卡、VPN 网关或外部 DNS。切换后重新验证登录。</p>',
+   '迁移核心解析',async d=>(await api('admin/services/lifecycle','POST',{...d,action:'primary'})).message);
+ }
+ if(a.startsWith('life-'))return lifecycleDialog(a.slice(5),s,resource(id));
  if(a==='newZone')return modal('新增域名区域',
   field('zone','内网主域名','','text','required maxlength="253" placeholder="例如 corp.internal"')+
   '<p>创建独立的主区域，授权平台管理记录及证书验证。已有区域只尝试接入，不覆盖原权限。请确认该域名由你管理，避免遮蔽现有解析。</p>'+
@@ -747,10 +819,16 @@ async function act(a,id){
  }
  if(['add','update','delete'].includes(a)){
   const r=records[+id]||{},add=a==='add',del=a==='delete';
+  const linked=del&&['A','AAAA','CNAME'].includes(r.type)?currentServices().filter(t=>t.sans.some(n=>n.toLowerCase().replace(/\.$/,'')===r.name.toLowerCase().replace(/\.$/,''))):[];
+  if(linked.length===1&&r.type==='A'){
+   const scan=await api('admin/services/lifecycle');
+   const item=scan.rows.find(x=>x.id===linked[0].id);
+   if(item?.status==='ok'&&item.value===r.value&&item.zone===zone)return lifecycleDialog('detach',linked[0],item);
+  }
   const host=add?'':r.name===zone?'@':r.name.slice(0,-zone.length-1);
   return modal(({add:'新增',update:'编辑',delete:'删除'})[a]+' DNS 记录','<p>区域　'+esc(zone)+'</p>'+
    (add?field('host','主机记录（根域名填 @）')+select('type','类型',{A:'A',AAAA:'AAAA',CNAME:'CNAME',TXT:'TXT'}):'<h3>'+esc(r.name)+' · '+esc(r.type)+'</h3>')+
-   (del?'<pre>'+esc(r.value)+'</pre><p class="danger">删除后该记录将不再提供解析。</p>':field('value','记录值',r.value)+field('ttl','TTL（秒）',r.ttl??300,'number','required min="1"')),
+   (del?'<pre>'+esc(r.value)+'</pre><p class="danger">删除后该记录将不再提供解析。</p>'+(linked.length?'<p>仅删除解析，以下服务仍会保留原续期策略。多记录、共享或地址不符时请人工核对。</p>'+linked.map(nameOf).join(''):''):field('value','记录值',r.value)+field('ttl','TTL（秒）',r.ttl??300,'number','required min="1"')),
    del?'确认删除':'保存',async d=>{
     const h=(d.host||host).trim().toLowerCase().replace(/\.$/,'');
     if(add&&(h===zone||h.endsWith('.'+zone)))throw Error('请只填写主机名，如 nas；根域名请填 @');

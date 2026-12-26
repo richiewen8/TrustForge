@@ -11,6 +11,7 @@ install -d -m 0700 /etc/trustforge/rotation
 install -d -m 0700 -o trustforge -g trustforge /var/lib/trustforge/ca
 install -d -m 0750 -g trustforge /var/lib/trustforge-ca
 install -d -m 0770 -g trustforge /var/lib/trustforge-ca/queue
+install -m 0755 move-primary.sh /usr/local/sbin/trustforge-move-primary
 install -m 0755 rotate.py /usr/local/sbin/trustforge-ca
 install -d -m 0755 /etc/systemd/system/trustforge.service.d
 cat >/etc/systemd/system/trustforge.service.d/ca-lifecycle.conf <<'EOF'

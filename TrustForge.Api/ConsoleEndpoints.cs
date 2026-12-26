@@ -28,6 +28,8 @@ internal static class ConsoleEndpoints
         services.AddScoped<ConsoleIdentity>();
         services.AddSingleton<ConsoleSessions>();
         services.AddScoped<CertificateHealth>();
+        services.AddScoped<LifecycleStore>();
+        services.AddScoped<ServiceLifecycleManager>();
         services.AddScoped<TechnitiumDnsChallengeProvider>();
         services.PostConfigure<TechnitiumDnsOptions>(TechnitiumDnsChallengeProvider.LoadConsoleZones);
         services.AddHttpClient("ZoneSetup", c => c.Timeout = TimeSpan.FromSeconds(8))
@@ -167,6 +169,9 @@ internal static class ConsoleEndpoints
             .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(2048));
         api.MapPost("/ca-agent", CaLifecycle.Report).AllowAnonymous()
             .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(2048));
+        admin.MapGet("/services/lifecycle", (ServiceLifecycleManager manager,CancellationToken ct)=>manager.Scan(ct));
+        admin.MapPost("/services/lifecycle", (LifecycleCommand command,ServiceLifecycleManager manager,ClaimsPrincipal user,CancellationToken ct)=>
+            manager.Run(command,user.FindFirstValue("sub") ?? "admin",ct));
         admin.MapGet("/recovery", RecoveryCenter.Status);
         admin.MapPost("/recovery/{action}", RecoveryCenter.Submit);
         admin.MapPost("/enroll", (EnrollmentRequest request, ClaimsPrincipal user, ServerEnrollment enrollment,
