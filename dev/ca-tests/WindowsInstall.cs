@@ -38,11 +38,14 @@ internal static class WindowsInstall
         names.AddIpAddress(IPAddress.Loopback);
         request.CertificateExtensions.Add(names.Build());
         request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(new OidCollection {new Oid("1.3.6.1.5.5.7.3.1")},false));
-        using var cert=request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5),DateTimeOffset.UtcNow.AddHours(1));
+        // Schannel requires a Windows key container for the server credential.
+        using var ephemeral=request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5),DateTimeOffset.UtcNow.AddHours(1));
+        using var cert=X509CertificateLoader.LoadPkcs12(ephemeral.Export(X509ContentType.Pfx),"",X509KeyStorageFlags.UserKeySet);
         using var trust=X509CertificateLoader.LoadCertificate(cert.RawData);
         using var store=new X509Store(StoreName.Root,StoreLocation.LocalMachine);
         store.Open(OpenFlags.ReadWrite);
         var builder=WebApplication.CreateBuilder();
+        builder.Logging.AddFilter("Microsoft.AspNetCore.Server.Kestrel",LogLevel.Debug);
         builder.WebHost.ConfigureKestrel(k=>k.Listen(IPAddress.Loopback,0,o=>o.UseHttps(cert)));
         await using var app=builder.Build();
         var employee=new ClaimsPrincipal(new ClaimsIdentity(new[]{new Claim("sub","employee-ci")},"fixture"));
