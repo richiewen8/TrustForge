@@ -22,6 +22,7 @@ const ctx=vm.createContext({
   assert.equal(options.headers.Authorization,'Bearer fixture');
   if(path==='/api/v1/workspace')return ok({name:'<venti>',roles:grants});
   if(path==='/api/v1/console')return ok({roles:grants,inventory:{services:[],certificates:[],jobs:[]}});
+  if(path==='/api/v1/admin/ca-lifecycle')return ok({available:true,state:{},devices:[{name:'pc',network:{os:'windows',mode:'native',vpn:'huawei-native'},heartbeat:1}]});
   if(path.includes('certificate-alerts'))return ok([]);
   throw Error('Unexpected request '+path);
  }
@@ -51,6 +52,9 @@ run(fs.readFileSync('TrustForge.Api/Console/console.js','utf8').replace('\nstart
  assert.doesNotMatch(get('nav').innerHTML,/data-id="(users|dns|endpoints|recovery)"/);
  grants=['PlatformAdmin'];await run("act('go','desk')");
  for(const id of ['users','dns','endpoints','recovery'])assert.ok(get('nav').innerHTML.includes('data-id="'+id+'"'));
+ await run("act('go','endpoints')");
+ assert.match(get('#content').innerHTML,/华为防火墙 VPN/);
+ assert.match(get('#content').innerHTML,/一键诊断/);
  grants=[];await run("act('go','recovery')");
  assert.equal(run('page'),'desk');
  assert.ok(![...memory.values()].includes('fixture'));

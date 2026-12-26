@@ -375,15 +375,15 @@ function recoveryPanel(actions){
 }
 function endpointPanel(actions,search){
  if(!lifecycle?.available)return '<div class="notice">请先启用 CA 生命周期管理。</div>';
- const ds=lifecycle.devices, modes={primary:'主 DNS',secondary:'备用 DNS',offline:'未匹配 VPN',disabled:'未配置分流',conflict:'配置冲突',unreachable:'主备均不可达'};
+ const ds=lifecycle.devices, vpn={openvpn:'OpenVPN',sangfor:'深信服 SSL VPN',huawei:'华为防火墙 VPN',multiple:'多个隧道同时连接'}, modes={native:'仅诊断',primary:'主 DNS',secondary:'备用 DNS',offline:'未匹配 VPN',disabled:'未配置分流',conflict:'配置冲突',unreachable:'主备均不可达'};
  const recent=d=>d.heartbeat*1000>Date.now()-600000;
  const check=(name,ok)=>tag(name+(ok?' ✓':' ×'),ok?'good':'bad');
  actions.innerHTML=btn('go','刷新','endpoints')+btn('networkPolicy','导出分流策略')+btn('rotation','登记设备','enroll','primary');
  return table('终端 · '+ds.filter(recent).length+' / '+ds.length+' 最近 10 分钟在线','设备 / 系统|VPN 分流|DNS 探测|最近网络回报|最近诊断|操作',ds.map(d=>{
   const n=d.network,t=d.diagnostic;
   return row('<strong>'+esc(d.name)+'</strong><small>'+esc(n?.os||'未回报')+'</small>',
-   n?tag(modes[n.mode],n.mode==='primary'?'good':'warn'):'—',
-   ['primary','secondary','unreachable'].includes(n?.mode)?check('主',n.primary)+check('备',n.secondary):'—',
+   n?esc(vpn[n.vpn?.replace('-native','')]||'')+tag(modes[n.mode],['native','primary'].includes(n.mode)?'good':'warn'):'—',
+   ['primary','secondary','unreachable'].includes(n?.mode)?check('主',n.primary)+(n.hasBackup?check('备',n.secondary):''):'—',
    n?date(d.heartbeat*1000)+(recent(d)?'':tag('已过期','warn')):'等待新版客户端',
    d.pending?'等待终端响应':t?check('系统解析',t.system)+check('HTTPS',t.https)+'<small>'+date(d.tested*1000)+'</small>':'—',
    (d.pending?'':btn('diagnoseEndpoint','一键诊断',d.id))+btn('retireCA','注销',d.id));
@@ -583,18 +583,27 @@ async function act(a,id){
  if(a==='diagnoseEndpoint'){
   await api('admin/ca-lifecycle','POST',{action:'diagnose',value:id});return load();
  }
- if(a==='networkPolicy')return modal('导出 VPN 分流策略',
-  field('interface','VPN 网卡全名')+field('cidr','VPN 客户端 IPv4 网段（CIDR）')+
-  field('domain','企业域名后缀',location.hostname.split('.').slice(1).join('.'))+
-  field('portalIP','当前工作台域名的预期 IPv4')+field('primary','主 DNS IPv4')+field('secondary','备用 DNS IPv4')+
-  '<p>仅用于已部署两台内网 DNS 的环境。请在终端独立核对后安装 network.json，避免覆盖 VPN 自带的分流规则。</p>','下载策略',async d=>{
-   const ip=s=>s.split('.').length===4&&s.split('.').every(x=>String(Number(x))===x&&/^\d+$/.test(x)&&Number(x)<256);
-   const [addr,bits,...rest]=d.cidr.split('/');
-   if(!ip(addr)||!bits||rest.length||!/^\d+$/.test(bits)||+bits<8||+bits>32||!d.interface.trim()||
-    ![d.portalIP,d.primary,d.secondary].every(ip)||d.primary===d.secondary||!d.domain.includes('.')||!location.hostname.endsWith('.'+d.domain))throw Error('请核对网卡、网段、域名与两台不同的 DNS 地址');
-   saveFile(new Blob([JSON.stringify(d,null,2)],{type:'application/json'}),'network.json');
-   return '已导出，请由终端管理员安装';
-  });
+ if(a==='networkPolicy'){
+  const profiles=[['OpenVPN','interface','cidr','openvpnNative'],['深信服 SSL VPN','sangforInterface','sangforCIDR','sangforNative'],['华为防火墙 VPN','huaweiInterface','huaweiCIDR','huaweiNative']];
+  return modal('导出 VPN 分流策略',
+   field('domain','企业域名后缀',location.hostname.split('.').slice(1).join('.'))+
+   field('portalIP','当前工作台域名的预期 IPv4')+field('primary','主 DNS IPv4')+field('secondary','备用 DNS IPv4（可选）','','text','')+
+   profiles.map(([name,i,c,n])=>'<fieldset><legend>'+name+'</legend>'+field(i,'网卡全名','','text','')+field(c,'VPN 地址池（CIDR）','','text','')+select(n,'DNS 管理',{native:'仅诊断，保留网关配置',split:'启用企业分流'},'native')+'</fieldset>').join('')+
+   '<p>至少填写一组网卡与地址池。多条隧道同时匹配时暂停接管。请由终端管理员核对后安装 network.json。</p>','下载策略',async d=>{
+    const ip=s=>s.split('.').length===4&&s.split('.').every(x=>String(Number(x))===x&&/^\d+$/.test(x)&&Number(x)<256);
+    let count=0;
+    for(const [name,i,c,n] of profiles){
+     d[i]=d[i].trim();d[c]=d[c].trim();
+     if(!d[i]&&!d[c]){delete d[n];continue}
+     const [addr,bits,...rest]=d[c].split('/');
+     if(!d[i]||!ip(addr)||!bits||rest.length||!/^\d+$/.test(bits)||+bits<8||+bits>32||addr.split('.').reduce((v,x)=>v*256+Number(x),0)%2**(32-Number(bits)))throw Error(name+' 请填写完整网卡名和规范网段');
+     d[n]=d[n]==='native';count++;
+    }
+    if(!count||![d.portalIP,d.primary].every(ip)||(d.secondary&&!ip(d.secondary))||d.primary===d.secondary||!d.domain.includes('.')||!location.hostname.endsWith('.'+d.domain))throw Error('请核对 VPN、域名与 DNS 地址');
+    saveFile(new Blob([JSON.stringify(d,null,2)],{type:'application/json'}),'network.json');
+    return '已导出，请由终端管理员安装';
+   });
+ }
  if(a==='caDownload')return saveFile(await api('admin/ca-client/'+id),id);
  if(a==='retireCA')return modal('注销信任设备','<p>确认设备 '+esc(lifecycle.devices.find(d=>d.id===id).name)+' 已退役。第二名管理员确认后凭据作废，终端上的证书将保留。</p>','确认注销',async()=>{
   const r=await api('admin/ca-lifecycle','POST',{action:'retire',value:id});

@@ -20,7 +20,7 @@ internal static class CaLifecycle
     static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     internal sealed record AgentReport(string Status, string Fingerprint, long Sequence);
     internal sealed record Command(string Action, string Value);
-    internal sealed record NetworkReport(string OS, string Mode, bool Primary, bool Secondary, bool System, bool HTTPS, string Ticket);
+    internal sealed record NetworkReport(string OS, string Mode, bool Primary, bool Secondary, bool System, bool HTTPS, string Ticket, string VPN="",bool HasBackup=true);
     sealed record Device(string Name, string Key, string Status="new", string Fingerprint="", long Sequence=0, long Seen=0,
         NetworkReport? Network=null, long Heartbeat=0, string Pending="", long Requested=0,
         NetworkReport? Diagnostic=null, long Tested=0);
@@ -157,8 +157,8 @@ internal static class CaLifecycle
         string header=request.Headers.Authorization.ToString();
         if(header.Length!=71 || !header.StartsWith("Device ",StringComparison.Ordinal)) return Results.Unauthorized();
         if(input.OS is not ("windows" or "linux") ||
-           input.Mode is not ("primary" or "secondary" or "unreachable" or "conflict" or "disabled" or "offline") ||
-           input.Ticket is null || input.Ticket.Length>32) return Results.BadRequest();
+           input.Mode is not ("primary" or "secondary" or "unreachable" or "conflict" or "native" or "disabled" or "offline") ||
+           input.VPN is not ("" or "openvpn" or "sangfor" or "openvpn-native" or "huawei" or "huawei-native" or "sangfor-native" or "multiple") || input.Ticket is null || input.Ticket.Length>32) return Results.BadRequest();
         string key=Hash(Encoding.ASCII.GetBytes(header[7..]));
         lock(Gate)
         {
@@ -177,7 +177,7 @@ internal static class CaLifecycle
                 response.Headers.CacheControl="no-store";
                 return Results.StatusCode(202);
             }
-            if(input.Ticket!="" || Now-device.Heartbeat>=240 || device.Network?.Mode!=input.Mode ||
+            if(input.Ticket!="" || Now-device.Heartbeat>=240 || device.Network?.HasBackup!=input.HasBackup || device.Network?.VPN!=input.VPN || device.Network?.Mode!=input.Mode ||
                 device.Network?.Primary!=input.Primary || device.Network?.Secondary!=input.Secondary)
             {
                 data.Devices[i]=device with { Network=input with {Ticket=""},Heartbeat=Now };

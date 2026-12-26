@@ -438,6 +438,28 @@ jobs:
         with:
           name: release-assets
           path: assets
+      - uses: actions/checkout@v7
+        with:
+          path: checkout
+          persist-credentials: false
+      - name: Verify isolated split DNS, failover and restoration
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:TF_ZONE = 'trustforge-ci.invalid'
+          $rule = Resolve-Path checkout\deploy\ca\nrpt.ps1
+          try {
+            foreach ($ip in '192.0.2.1','192.0.2.2','192.0.2.1') {
+              $env:TF_DNS = $ip
+              & $rule
+            }
+          } finally {
+            $env:TF_DNS = $null
+            & $rule
+          }
+          if (Get-DnsClientNrptRule | Where-Object { $_.Namespace -contains '.trustforge-ci.invalid' }) {
+            throw 'Rule remained after disconnect'
+          }
       - name: Install, enroll, migrate and remove the x64 package
         shell: powershell
         run: |

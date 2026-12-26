@@ -21,12 +21,19 @@ import (
 
 // The local administrator, never a device response, selects the trusted tunnel and servers.
 type Policy struct {
-	Interface string
-	CIDR      string
-	Domain    string
-	Primary   string
-	Secondary string
-	PortalIP  string
+	Interface        string
+	CIDR             string
+	Domain           string
+	Primary          string
+	Secondary        string
+	PortalIP         string
+	SangforInterface string
+	SangforCIDR      string
+	SangforNative    bool
+	HuaweiInterface  string
+	HuaweiCIDR       string
+	HuaweiNative     bool
+	OpenVPNNative    bool
 }
 type Binding struct {
 	Policy
@@ -34,15 +41,44 @@ type Binding struct {
 	Server string
 }
 type Report struct {
+	VPN                               string
+	HasBackup                         bool
 	OS                                string
 	Mode                              string
 	Primary, Secondary, System, HTTPS bool
 	Ticket                            string
 }
 
+type tunnel struct {
+	name, iface, cidr string
+	native            bool
+}
+
+func (p Policy) tunnels() []tunnel {
+	return []tunnel{
+		{"openvpn", p.Interface, p.CIDR, p.OpenVPNNative},
+		{"sangfor", p.SangforInterface, p.SangforCIDR, p.SangforNative},
+		{"huawei", p.HuaweiInterface, p.HuaweiCIDR, p.HuaweiNative},
+	}
+}
 func validPolicy(p Policy, host string) bool {
-	prefix, e := netip.ParsePrefix(p.CIDR)
-	if e != nil || !prefix.Addr().Is4() || prefix.Bits() < 8 || prefix != prefix.Masked() || p.Interface == "" || len(p.Interface) > 128 || strings.ContainsAny(p.Interface, "\x00\r\n") {
+	seen := map[string][]netip.Prefix{}
+	for _, t := range p.tunnels() {
+		if t.iface == "" && t.cidr == "" && !t.native {
+			continue
+		}
+		prefix, e := netip.ParsePrefix(t.cidr)
+		if e != nil || !prefix.Addr().Is4() || prefix.Bits() < 8 || prefix != prefix.Masked() || t.iface == "" || len(t.iface) > 128 || strings.ContainsAny(t.iface, "\x00\r\n") {
+			return false
+		}
+		for _, other := range seen[t.iface] {
+			if prefix.Overlaps(other) {
+				return false
+			}
+		}
+		seen[t.iface] = append(seen[t.iface], prefix)
+	}
+	if len(seen) == 0 {
 		return false
 	}
 	if p.Domain != strings.ToLower(p.Domain) || !strings.Contains(p.Domain, ".") || !strings.HasSuffix(strings.ToLower(host), "."+p.Domain) {
@@ -53,7 +89,11 @@ func validPolicy(p Policy, host string) bool {
 			return false
 		}
 	}
-	for _, ip := range []string{p.Primary, p.Secondary, p.PortalIP} {
+	ips := []string{p.Primary, p.PortalIP}
+	if p.Secondary != "" {
+		ips = append(ips, p.Secondary)
+	}
+	for _, ip := range ips {
 		a, err := netip.ParseAddr(ip)
 		if err != nil || !a.Is4() || !a.IsGlobalUnicast() {
 			return false
@@ -209,6 +249,36 @@ func empty(index int) error {
 	return nil
 }
 
+// Profile names reflect the administrator's adapter mapping, not a vendor process guess.
+func (ops networkOps) selectVPN(p Policy, r *Report) (Policy, *net.Interface, error) {
+	var found *net.Interface
+	selected := p
+	native := false
+	for _, t := range p.tunnels() {
+		if t.iface == "" {
+			continue
+		}
+		candidate := Policy{Interface: t.iface, CIDR: t.cidr, Primary: p.Primary, Secondary: p.Secondary, Domain: p.Domain, PortalIP: p.PortalIP}
+		link, err := ops.detect(candidate)
+		if err != nil {
+			return p, nil, err
+		}
+		if link == nil {
+			continue
+		}
+		if found != nil {
+			r.VPN = "multiple"
+			return p, nil, nil
+		}
+		selected, found, r.VPN, native = candidate, link, t.name, t.native
+	}
+	if native {
+		r.VPN += "-native"
+		return p, nil, nil
+	}
+	return selected, found, nil
+}
+
 func (ops networkOps) reconcile(dir string, p Policy, host string, r *Report, disabled bool) error {
 	path := filepath.Join(dir, "binding.json")
 	var old Binding
@@ -222,7 +292,7 @@ func (ops networkOps) reconcile(dir string, p Policy, host string, r *Report, di
 	}
 	var link *net.Interface
 	if !disabled {
-		link, err = ops.detect(p)
+		p, link, err = ops.selectVPN(p, r)
 		if err != nil {
 			return err
 		}
@@ -238,13 +308,19 @@ func (ops networkOps) reconcile(dir string, p Policy, host string, r *Report, di
 	}
 	if link == nil {
 		r.Mode = "offline"
+		if r.VPN == "multiple" {
+			return errors.New("multiple matching VPN tunnels")
+		}
+		if strings.HasSuffix(r.VPN, "-native") {
+			r.Mode = "native"
+		}
 		if disabled {
 			r.Mode = "disabled"
 		}
 		return nil
 	}
 	r.Primary = ops.probe(host, p.PortalIP, p.Primary, link)
-	r.Secondary = ops.probe(host, p.PortalIP, p.Secondary, link)
+	r.Secondary = p.Secondary != "" && ops.probe(host, p.PortalIP, p.Secondary, link)
 	b := Binding{p, link.Index, p.Primary}
 	r.Mode = "primary"
 	if !r.Primary {
@@ -285,7 +361,7 @@ func network(dir string, cfg Config, action string) error {
 		}
 		return errors.New("invalid network.json")
 	}
-	r := Report{OS: runtime.GOOS}
+	r := Report{OS: runtime.GOOS, HasBackup: p.Secondary != ""}
 	if action != "diagnose" {
 		e = (networkOps{detect, resolves, configure, empty}).reconcile(dir, p, base.Hostname(), &r, disabled)
 		if e != nil {
@@ -311,13 +387,13 @@ func network(dir string, cfg Config, action string) error {
 	}
 	if action == "diagnose" {
 		if !disabled {
-			link, err := net.InterfaceByName(p.Interface)
-			if err == nil {
-				a, _ := link.Addrs()
-				if matchTunnel(p, *link, a) {
-					r.Primary = resolves(base.Hostname(), p.PortalIP, p.Primary, link)
-					r.Secondary = resolves(base.Hostname(), p.PortalIP, p.Secondary, link)
-				}
+			_, link, err := (networkOps{detect: detect}).selectVPN(p, &r)
+			if err != nil {
+				return err
+			}
+			if link != nil {
+				r.Primary = resolves(base.Hostname(), p.PortalIP, p.Primary, link)
+				r.Secondary = p.Secondary != "" && resolves(base.Hostname(), p.PortalIP, p.Secondary, link)
 			}
 		}
 		diagnose()

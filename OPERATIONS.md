@@ -7,14 +7,38 @@
 ### 准备与策略
 
 1. 平台管理员在统一工作台 → 终端管理中心中登记新设备，每台独立保存 config.json，下载 signing.pem，按下文从离线机核对 SHA256。已有设备复用本机配置，切勿把一台设备的令牌复制到另一台。
-2. 确认 VPN 已提供到两台企业 DNS 的 TCP/UDP 53 路由和到工作台的 HTTPS 路由。确认两台 DNS 均能返回工作台预期的 IPv4。备用机需先完成主从同步。没有备用 DNS 或已有 VPN 分流策略时，保留 VPN 原生 DNS，先不安装 network.json。
+2. 确认 VPN 已提供到两台企业 DNS 的 TCP/UDP 53 路由和到工作台的 HTTPS 路由。确认两台 DNS 均能返回工作台预期的 IPv4。备用机需先完成主从同步。没有备用 DNS 时将备用地址留空，不会执行故障切换。VPN 已有分流策略时选择「仅诊断」。
 3. 连接 VPN，在 Windows 用 `Get-NetIPAddress -AddressFamily IPv4` 查看 InterfaceAlias，在 Linux 用 `ip -4 addr` 查看隧道名。点击「导出分流策略」。填写准确网卡名、VPN 分配网段（网络地址，前缀 8 到 32）、工作台所属域名后缀、工作台 IPv4、主备 DNS。下例仅供参考，10.0.0.16 需要实际部署。
 
 ```json
-{"interface":"wg0","cidr":"10.8.0.0/24","domain":"trustforge.internal","portalIP":"10.0.0.11","primary":"10.0.0.11","secondary":"10.0.0.16"}
+{"interface":"tun0","openvpnNative":false,"cidr":"10.8.0.0/24","domain":"trustforge.internal","portalIP":"10.0.0.11","primary":"10.0.0.11","secondary":"10.0.0.16"}
 ```
 
-策略由管理员核对后本地安装，不通过设备凭据远程修改。它与独立签名的 CA 更新包分开，需通过可信渠道传送，限制写权限。每台设备支持一个 VPN 接口和一个企业后缀。VPN 客户端须有独立网卡，匹配名称、启用状态和 IPv4 地址段，常驻隧道若断线仍持有地址，客户端会记录 DNS 不可达，直到接口关闭或地址移除。网卡匹配不能证明 VPN 身份。出差网络地址重叠时，先由 VPN 管理员修复路由。
+策略由管理员核对后本地安装，不通过设备凭据远程修改。它与独立签名的 CA 更新包分开，需通过可信渠道传送，限制写权限。每台设备可以保存 OpenVPN、深信服 SSL VPN、华为防火墙 VPN 三组配置，使用同一个企业后缀。VPN 客户端须有独立网卡，匹配名称、启用状态和 IPv4 地址段，常驻隧道若断线仍持有地址，客户端会记录 DNS 不可达，直到接口关闭或地址移除。网卡匹配不能证明 VPN 身份。出差网络地址重叠时，先由 VPN 管理员修复路由。
+
+### OpenVPN、深信服 SSL VPN 与华为防火墙 VPN
+
+同一份 network.json 可以按下表配置一至三条隧道。界面默认「仅诊断」，确认由客户端管理时才选择「启用企业分流」。仅诊断会根据接口识别 VPN 并检查系统解析和 HTTPS，不写入 DNS，也不主动测试备用服务器。手工编写文件时应显式填写布尔值。
+
+| 网关或客户端 | 网卡、网段、仅诊断字段 | 部署要点 |
+|---|---|---|
+| OpenVPN | interface、cidr、openvpnNative | Linux 常见 tun0，Windows 按实际 TAP、Wintun 或 DCO 网卡别名填写。网关已推送 DNS 策略时选仅诊断。 |
+| 深信服 SSL VPN | sangforInterface、sangforCIDR、sangforNative | 使用 EasyConnect 等客户端的三层隧道模式。确认 DNS 和门户都在授权资源中。 |
+| 华为防火墙 VPN | huaweiInterface、huaweiCIDR、huaweiNative | 使用 SSL VPN 网络扩展或提供独立三层接口的远程接入模式。确认虚拟地址池、回程路由与安全策略。 |
+
+三者均通过操作系统虚拟接口适配，客户端不负责登录 VPN。只提供网页代理、应用代理或无本地虚拟网卡的模式不能由客户端接管 DNS。此时使用厂商自身的解析策略。对于同名接口需分配不重叠的地址池。检测到多条隧道同时匹配时撤回客户端规则、报告冲突，待仅剩一条后恢复。网卡不变而隧道长期保留时由网关管理 DNS 更合适。
+
+在现网先分别连接三种 VPN，记录实际网卡与网段，逐一核对工作台识别结果。至少测试一次从 OpenVPN 断开切换到备用 VPN、重连、待机唤醒和同时连接。不同厂商版本需要实机验收。以下三组网卡名和地址池仅为示例，使用现有单台 DNS 10.0.0.11，尚未启用备用解析。
+
+```json
+{
+  "domain":"trustforge.internal", "portalIP":"10.0.0.11",
+  "primary":"10.0.0.11", "secondary":"",
+  "interface":"tun0", "cidr":"10.8.0.0/24", "openvpnNative":false,
+  "sangforInterface":"EasyConnect", "sangforCIDR":"10.9.0.0/24", "sangforNative":true,
+  "huaweiInterface":"Huawei VPN", "huaweiCIDR":"10.10.0.0/24", "huaweiNative":true
+}
+```
 
 ### Windows 10/11 x64
 

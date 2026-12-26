@@ -8,7 +8,7 @@ import (
 )
 
 func TestTunnelLifecycle(t *testing.T) {
-	p := Policy{"wg0", "10.8.0.0/24", "corp.test", "10.0.0.11", "10.0.0.16", "10.0.0.11"}
+	p := Policy{"wg0", "10.8.0.0/24", "corp.test", "10.0.0.11", "10.0.0.16", "10.0.0.11", "", "", false, "", "", false, false}
 	host := "portal.corp.test"
 	if !validPolicy(p, host) || validPolicy(p, "notcorp.test") {
 		t.Fatal("suffix")
@@ -57,6 +57,57 @@ func TestTunnelLifecycle(t *testing.T) {
 	link = nil
 	check("offline", "")
 	check("offline", "")
+}
+
+func TestVPNProfiles(t *testing.T) {
+	p := Policy{Interface: "tun0", CIDR: "10.8.0.0/24", SangforInterface: "EasyConnect", SangforCIDR: "10.9.0.0/24", Domain: "corp.test", Primary: "10.0.0.11", Secondary: "10.0.0.16", PortalIP: "10.0.0.11"}
+	if !validPolicy(p, "portal.corp.test") {
+		t.Fatal("two profiles")
+	}
+	for _, c := range []struct {
+		first, second, native bool
+		want                  string
+		manage                bool
+	}{
+		{true, false, false, "openvpn", true}, {false, true, false, "sangfor", true}, {false, true, true, "sangfor-native", false}, {true, true, false, "multiple", false}, {false, false, false, "", false},
+	} {
+		p.SangforNative = c.native
+		ops := networkOps{detect: func(q Policy) (*net.Interface, error) {
+			if (q.Interface == p.Interface && c.first) || (q.Interface == p.SangforInterface && c.second) {
+				return &net.Interface{Name: q.Interface}, nil
+			}
+			return nil, nil
+		}}
+		r := Report{}
+		selected, link, e := ops.selectVPN(p, &r)
+		if e != nil || r.VPN != c.want || (link != nil) != c.manage || (link != nil && link.Name != selected.Interface) {
+			t.Fatal(c, r)
+		}
+	}
+	p.HuaweiInterface, p.HuaweiCIDR = "Huawei VPN", "10.10.0.0/24"
+	for _, native := range []bool{true, false} {
+		p.HuaweiNative = native
+		r := Report{}
+		ops := networkOps{detect: func(q Policy) (*net.Interface, error) {
+			if q.Interface == p.HuaweiInterface {
+				return &net.Interface{Name: q.Interface}, nil
+			}
+			return nil, nil
+		}}
+		_, link, e := ops.selectVPN(p, &r)
+		if e != nil || (link == nil) != native || (native && r.VPN != "huawei-native") || (!native && r.VPN != "huawei") {
+			t.Fatal(r)
+		}
+	}
+	p.HuaweiInterface, p.HuaweiCIDR, p.HuaweiNative = "", "", false
+	p.Interface, p.CIDR = "", ""
+	if !validPolicy(p, "portal.corp.test") {
+		t.Fatal("standalone Sangfor")
+	}
+	p.SangforCIDR = "0.0.0.0/0"
+	if validPolicy(p, "portal.corp.test") {
+		t.Fatal("invalid address pool")
+	}
 }
 
 func TestOffline(t *testing.T) {
