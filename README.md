@@ -2,6 +2,10 @@
 
 TrustForge combines internal PKI and certificate lifecycle management with the Technitium DNS Server engine in one Linux application. The DNS engine is embedded in the TrustForge process; PostgreSQL is its persistent data service, and an OIDC identity provider supplies API identity. For isolated deployments, the installer can provision the identity and certificate services locally.
 
+## v0.3.2 Windows 自助安装 · Windows self-service setup
+
+员工登录统一工作台，下载并运行专属的 `TrustForge-Setup.exe`。内含程序、签名公钥与一次性邀请。请勿共享。IT 核对设备编号后批准接入，可统一管理 Windows 办公电脑的 OpenVPN 分流。GitHub 的 MSI 用于管理员手动部署。查看[操作文档](OPERATIONS.md)了解升级和验收步骤。
+
 ## v0.3.1 企业终端 · Enterprise endpoints
 
 统一工作台 → 终端管理中心提供 Windows x64 MSI、Linux 客户端、VPN 分流策略导出和网络诊断。已登记的 v0.3.0 终端可原地升级。网络管理默认关闭，部署前阅读[操作文档](OPERATIONS.md)。
@@ -26,7 +30,7 @@ TrustForge combines internal PKI and certificate lifecycle management with the T
 
 ## 中文管理后台
 
-一体化部署后，在内网打开 `https://portal.trustforge.internal/`，使用平台账号登录。在「CA 管理中心」查看签发服务和证书指纹。内网用户可从 `https://ca.trustforge.internal/` 下载公开证书并查看中文安装说明。自定义域名和 v0.3.1 升级见 [操作文档](OPERATIONS.md)。页面包含 DNS 记录、证书申请和下载、吊销、续期策略、SSH 部署目标和用户角色管理。静态资源嵌入应用，无需外部 CDN。详见[使用说明和 v0.1.1 离线升级步骤](deploy/CONSOLE.md)。
+一体化部署后，在内网打开 `https://portal.trustforge.internal/`，使用平台账号登录。在「CA 管理中心」查看签发服务和证书指纹。内网用户可从 `https://ca.trustforge.internal/` 下载公开证书并查看中文安装说明。自定义域名和 v0.3.2 升级见 [操作文档](OPERATIONS.md)。页面包含 DNS 记录、证书申请和下载、吊销、续期策略、SSH 部署目标和用户角色管理。静态资源嵌入应用，无需外部 CDN。详见[使用说明和 v0.1.1 离线升级步骤](deploy/CONSOLE.md)。
 
 ## Open and build
 

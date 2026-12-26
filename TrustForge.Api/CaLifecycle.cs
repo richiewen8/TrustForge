@@ -20,13 +20,21 @@ internal static class CaLifecycle
     static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     internal sealed record AgentReport(string Status, string Fingerprint, long Sequence);
     internal sealed record Command(string Action, string Value);
-    internal sealed record NetworkReport(string OS, string Mode, bool Primary, bool Secondary, bool System, bool HTTPS, string Ticket, string VPN="",bool HasBackup=true);
+    internal sealed record NetworkReport(string OS, string Mode, bool Primary, bool Secondary, bool System, bool HTTPS, string Ticket, string VPN="",bool HasBackup=true,long Revision=0,string Adapter="",string Prefix="");
     sealed record Device(string Name, string Key, string Status="new", string Fingerprint="", long Sequence=0, long Seen=0,
         NetworkReport? Network=null, long Heartbeat=0, string Pending="", long Requested=0,
         NetworkReport? Diagnostic=null, long Tested=0);
     sealed record Vote(string Subject, string User, string Proposal, long At, bool Complete);
+    internal sealed record Join(string Name,string Key,string Invite);
+    sealed record Applicant(string Name,string Key,long At,string User);
+    sealed record Invitation(string Subject,string User,string Hash,long Until);
+    internal sealed record SplitDns(string Domain,string PortalIP,string Primary,string Secondary="",string CIDR="auto",bool OpenVPNNative=true,string Interface="auto");
     sealed class Registry
     {
+        public long Revision {get;set;}
+        public SplitDns? Policy {get;set;}
+        public List<Invitation> Invitations {get;set;}=[];
+        public List<Applicant> Waiting {get;set;}=[];
         public List<Device> Devices {get;set;} = [];
         public List<Vote> History {get;set;} = [];
     }
@@ -71,7 +79,7 @@ internal static class CaLifecycle
             var state=State();
             var data=Load();
             bool rollout=state.GetProperty("phase").GetString()=="activate";
-            return Results.Ok(new { available=true, state, proposal=Proposal(state),
+            return Results.Ok(new { available=true, state, data.Revision,data.Policy,waiting=data.Waiting.Where(x=>Now-x.At<86400).Select(x=>new{x.Name,x.User,id=Hash(Encoding.ASCII.GetBytes(x.Key)),x.At}).ToArray(), proposal=Proposal(state),
                 devices=data.Devices.Select(d=>new {d.Name,d.Status,d.Fingerprint,d.Sequence,d.Seen,d.Network,d.Heartbeat,d.Diagnostic,d.Tested,pending=d.Pending!="" && Now-d.Requested<900,
                     id=Hash(Encoding.ASCII.GetBytes(d.Key)),ready=rollout && Ready(d,state)}).ToArray(),
                 history=data.History.TakeLast(20).Reverse().ToArray() });
@@ -91,6 +99,38 @@ internal static class CaLifecycle
             var phase=state.GetProperty("phase").GetString();
             var proposal=Proposal(state);
             var log=logs.CreateLogger("CaLifecycle");
+            if(input.Action is "accept" or "reject")
+            {
+                var pending=data.Waiting.FirstOrDefault(x=>Hash(Encoding.ASCII.GetBytes(x.Key))==input.Value);
+                if(pending==null || Now-pending.At>=86400)return Results.Conflict();
+                if(input.Action=="accept")
+                {
+                    if(File.Exists(Base+"queue/"+proposal)||data.Devices.Any(x=>x.Key==pending.Key||x.Name.Equals(pending.Name,StringComparison.OrdinalIgnoreCase)))
+                        return Results.Conflict(new {error="已有同名设备或正在切换 CA"});
+                    data.Devices.Add(new(pending.Name,pending.Key));
+                }
+                data.Waiting.Remove(pending);
+                Save(data);
+                log.LogInformation("Endpoint {Action} {Id} by {Subject}",input.Action,input.Value,sub);
+                return Results.Ok(new {ok=true});
+            }
+            if(input.Action is "policy" or "withdraw")
+            {
+                SplitDns? policy=null;
+                if(input.Action=="policy")
+                {
+                    if(input.Value is null || input.Value.Length>1024)return Results.BadRequest();
+                    try {policy=JsonSerializer.Deserialize<SplitDns>(input.Value,Json);}
+                    catch(JsonException){return Results.BadRequest();}
+                    if(policy==null || !Valid(policy,response.HttpContext.Request.Host.Host))
+                        return Results.BadRequest(new {error="请核对工作台域名、DNS 地址和 OpenVPN 网段"});
+                }
+                data.Policy=policy;
+                data.Revision++;
+                Save(data);
+                log.LogInformation("Endpoint policy {Revision} {Action} by {Subject}",data.Revision,input.Action,sub);
+                return Results.Ok(new {data.Revision});
+            }
             if(input.Action=="diagnose")
             {
                 int index=data.Devices.FindIndex(d=>Hash(Encoding.ASCII.GetBytes(d.Key))==input.Value);
@@ -151,12 +191,82 @@ internal static class CaLifecycle
         }
     }
 
+    static bool Valid(SplitDns p,string host)
+    {
+        static bool IP(string? value)=>System.Net.IPAddress.TryParse(value,out var ip)&&ip.ToString()==value&&
+            ip.AddressFamily==System.Net.Sockets.AddressFamily.InterNetwork && ip.GetAddressBytes()[0] is >0 and <224 and not 127;
+        return p.Domain is {Length:>2 and <=253} && p.Domain.Contains('.') &&
+            Uri.CheckHostName(p.Domain)==UriHostNameType.Dns && p.Domain==p.Domain.ToLowerInvariant() &&
+            host.EndsWith("."+p.Domain,StringComparison.OrdinalIgnoreCase) &&
+            IP(p.PortalIP)&&IP(p.Primary)&&(p.Secondary==""||IP(p.Secondary))&&p.Primary!=p.Secondary &&
+            p.Interface=="auto" && (p.CIDR=="auto" || System.Net.IPNetwork.TryParse(p.CIDR,out var network) &&
+            network.PrefixLength>=8 && network.ToString()==p.CIDR && IP(network.BaseAddress.ToString()));
+    }
+
+    // The download contains a one-use invitation, never an enrolled device token.
+    internal static IResult Installer(HttpContext ctx)
+    {
+        ctx.Response.Headers.CacheControl="no-store";
+        var sub=ctx.User.FindFirstValue("sub");
+        if(string.IsNullOrEmpty(sub))return Results.Forbid();
+#if CA_TEST
+        const string exe="./EndpointSetup.exe";
+#else
+        const string exe="/opt/trustforge/deploy/ca/EndpointSetup.exe";
+#endif
+        if(!File.Exists(exe)||!File.Exists(Base+"signing.pem")||!File.Exists(Base+"status.json"))
+            return Results.Conflict(new {error="请管理员先安装客户端组件并固定离线签名公钥"});
+        var key=File.ReadAllBytes(Base+"signing.pem");
+        var state=State();
+        if(state.GetProperty("pin").GetString()!=Hash(key))return Results.Conflict();
+        var code=Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
+        lock(Gate)
+        {
+            var data=Load();
+            data.Invitations.RemoveAll(x=>x.Until<=Now || x.Subject==sub);
+            if(data.Invitations.Count>=5000)return Results.StatusCode(429);
+            data.Invitations.Add(new(sub,ctx.User.FindFirstValue("preferred_username")??sub,Hash(Encoding.ASCII.GetBytes(code)),Now+86400));
+            Save(data);
+        }
+        var body=JsonSerializer.SerializeToUtf8Bytes(new {invite=code,portal="https://"+ctx.Request.Host.Value,
+            pin=Hash(key),key,minimum=state.TryGetProperty("distributed",out var v)?v.GetInt64():1L});
+        using var output=new MemoryStream();
+        using(var input=File.OpenRead(exe))input.CopyTo(output);
+        output.Write(body);
+        output.Write(BitConverter.GetBytes(body.Length));
+        return Results.File(output.ToArray(),"application/octet-stream","TrustForge-Setup.exe");
+    }
+
+    internal static IResult Apply(Join input)
+    {
+        if(string.IsNullOrWhiteSpace(input.Name)||input.Name.Length>80||input.Name.Any(char.IsControl)||
+            input.Key is not {Length:64}||!input.Key.All(Uri.IsHexDigit)||input.Invite is not {Length:64})return Results.BadRequest();
+        lock(Gate)
+        {
+            var data=Load();
+            var invite=data.Invitations.FirstOrDefault(x=>x.Until>Now && x.Hash==Hash(Encoding.ASCII.GetBytes(input.Invite)));
+            if(invite==null)return Results.Unauthorized();
+            data.Waiting.RemoveAll(x=>Now-x.At>=86400);
+            bool existing=data.Devices.Any(d=>d.Key==input.Key);
+            if(!existing&&!data.Waiting.Any(x=>x.Key==input.Key))
+            {
+                if(data.Waiting.Count>=1000)return Results.Conflict();
+                data.Waiting.Add(new(input.Name,input.Key,Now,invite.User));
+            }
+            data.Invitations.Remove(invite);
+            Save(data);
+            if(existing)return Results.StatusCode(208);
+            return Results.NoContent();
+        }
+    }
+
     // This heartbeat never updates the certificate receipt or its freshness.
     internal static IResult Network(NetworkReport input,HttpRequest request,HttpResponse response)
     {
         string header=request.Headers.Authorization.ToString();
         if(header.Length!=71 || !header.StartsWith("Device ",StringComparison.Ordinal)) return Results.Unauthorized();
-        if(input.OS is not ("windows" or "linux") ||
+        if(input.Revision<0 || input.Adapter is null or { Length: >128 } || input.Prefix is null or { Length: >64 } ||
+           input.Adapter.Any(char.IsControl) || input.Prefix.Any(char.IsControl) || input.OS is not ("windows" or "linux") ||
            input.Mode is not ("primary" or "secondary" or "unreachable" or "conflict" or "native" or "disabled" or "offline") ||
            input.VPN is not ("" or "openvpn" or "sangfor" or "openvpn-native" or "huawei" or "huawei-native" or "sangfor-native" or "multiple") || input.Ticket is null || input.Ticket.Length>32) return Results.BadRequest();
         string key=Hash(Encoding.ASCII.GetBytes(header[7..]));
@@ -177,11 +287,16 @@ internal static class CaLifecycle
                 response.Headers.CacheControl="no-store";
                 return Results.StatusCode(202);
             }
-            if(input.Ticket!="" || Now-device.Heartbeat>=240 || device.Network?.HasBackup!=input.HasBackup || device.Network?.VPN!=input.VPN || device.Network?.Mode!=input.Mode ||
+            if(input.Ticket!="" || Now-device.Heartbeat>=240 || device.Network?.Revision!=input.Revision || device.Network?.Prefix!=input.Prefix || device.Network?.Adapter!=input.Adapter || device.Network?.HasBackup!=input.HasBackup || device.Network?.VPN!=input.VPN || device.Network?.Mode!=input.Mode ||
                 device.Network?.Primary!=input.Primary || device.Network?.Secondary!=input.Secondary)
             {
                 data.Devices[i]=device with { Network=input with {Ticket=""},Heartbeat=Now };
                 Save(data);
+            }
+            if(input.OS=="windows" && data.Revision>input.Revision && request.Headers["X-TrustForge-Policy"]=="1")
+            {
+                response.Headers.CacheControl="no-store";
+                return Results.Ok(new {data.Revision,data.Policy});
             }
             return Results.NoContent();
         }

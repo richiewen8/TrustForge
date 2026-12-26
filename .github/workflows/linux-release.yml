@@ -431,6 +431,10 @@ jobs:
 
   windows:
     needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [clean, upgrade]
     runs-on: windows-2025
     timeout-minutes: 10
     steps:
@@ -460,25 +464,33 @@ jobs:
           if (Get-DnsClientNrptRule | Where-Object { $_.Namespace -contains '.trustforge-ci.invalid' }) {
             throw 'Rule remained after disconnect'
           }
-      - name: Install, enroll, migrate and remove the x64 package
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Exercise the personalized installer from the Linux release
         shell: powershell
+        env:
+          SCENARIO: ${{ matrix.scenario }}
         run: |
           $ErrorActionPreference = 'Stop'
+          $archive = (Get-Item assets\*-linux.tar.gz).FullName
+          $version = ([xml](Get-Content checkout\TrustForge.Api\TrustForge.Api.csproj -Raw)).Project.PropertyGroup.Version | Where-Object { $_ }
+          $subdir = "trustforge-$version-linux/deploy/ca"
+          tar -xzf $archive $subdir
+          if ($LASTEXITCODE) { throw 'Cannot extract packaged endpoint' }
+          $package = (Resolve-Path $subdir).Path
+          if ($env:SCENARIO -eq 'upgrade') {
+            $old = "$package\previous.msi"
+            Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/richiewen8/TrustForge/releases/download/v0.3.1/TrustForgeEndpoint-0.3.1-x64.msi' -OutFile $old
+            if ((Get-FileHash $old).Hash -ne '20c3822d1af494c5f5070ef948817b0f5fcb9090a2add0837eef93f48ebd82bd') { throw 'Unexpected previous MSI' }
+          }
+          dotnet run --project checkout/dev/ca-tests/ca-tests.csproj --no-launch-profile
+          if ($LASTEXITCODE) { throw 'API tests failed' }
+          dotnet run --no-build --project checkout/dev/ca-tests/ca-tests.csproj --no-launch-profile -- --windows $env:SCENARIO $package
+          if ($LASTEXITCODE) { throw 'Personal installer test failed' }
           $msi = (Get-Item assets\*.msi).FullName
           $setup = "$env:ProgramFiles\TrustForge Endpoint\install-windows.ps1"
-          $dir = "$env:ProgramData\TrustForgeAgent"
-          $p = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /qn /norestart" -Wait -PassThru -WindowStyle Hidden
-          if ($p.ExitCode) { throw "Install failed $($p.ExitCode)" }
-          $stage = Join-Path $env:RUNNER_TEMP 'enrollment'
-          New-Item -ItemType Directory $stage | Out-Null
-          Set-Content "$stage\signing.pem" 'CI fixture'
-          $pin = (Get-FileHash "$stage\signing.pem").Hash
-          @{portal='https://127.0.0.1:1';token=('a'*64);pin=$pin} | ConvertTo-Json | Set-Content "$stage\config.json" -Encoding UTF8
-          function Read-Host { return $pin }
-          & $setup -EnrollmentDirectory $stage
-          Set-Content "$dir\state.json" 'sentinel'
-          & $setup -EnrollmentDirectory $dir
-          if ((Get-Content "$dir\state.json") -ne 'sentinel') { throw 'Lost certificate state' }
+          if (Test-Path "$env:ProgramData\TrustForgeAgent\employee.enabled") { throw 'Unexpected workstation DNS on Server' }
           foreach ($name in 'TrustForgeAgent','TrustForgeNetwork') {
             $task = Get-ScheduledTask -TaskName $name
             if (!(Test-Path $task.Actions[0].Execute)) { throw 'Missing executable' }

@@ -7,6 +7,32 @@ import (
 	"time"
 )
 
+func TestAutomaticVPN(t *testing.T) {
+	p := Policy{Interface: "auto", CIDR: "auto", Domain: "corp.test", Primary: "10.0.0.11", PortalIP: "10.0.0.11"}
+	i := net.Interface{Name: "Ethernet 9", Flags: net.FlagUp}
+	addr := []net.Addr{&net.IPNet{IP: net.ParseIP("10.8.0.10"), Mask: net.CIDRMask(32, 32)}}
+	if !validPolicy(p, "portal.corp.test") || !matchTunnel(p, i, addr) {
+		t.Fatal("point-to-point tunnel")
+	}
+	p.CIDR = "10.9.0.0/24"
+	if matchTunnel(p, i, addr) {
+		t.Fatal("wrong pool")
+	}
+	p.CIDR = "10.8.0.0/24"
+	if !matchTunnel(p, i, addr) {
+		t.Fatal("configured pool")
+	}
+	i.Flags = 0
+	if matchTunnel(p, i, addr) {
+		t.Fatal("disconnected")
+	}
+	p.Interface = "manual"
+	p.CIDR = "auto"
+	if validPolicy(p, "portal.corp.test") {
+		t.Fatal("allow auto only for automatic adapter selection")
+	}
+}
+
 func TestTunnelLifecycle(t *testing.T) {
 	p := Policy{"wg0", "10.8.0.0/24", "corp.test", "10.0.0.11", "10.0.0.16", "10.0.0.11", "", "", false, "", "", false, false}
 	host := "portal.corp.test"

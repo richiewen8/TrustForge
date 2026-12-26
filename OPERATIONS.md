@@ -1,5 +1,39 @@
 # TrustForge operations manual
 
+## v0.3.2 Windows 员工自助安装
+
+### 获取安装包
+
+管理员先按本文「现有服务器离线升级」部署 v0.3.2，确认 `sudo trustforge-ca status` 中的 pin 与离线机签名公钥的 SHA256 一致。全新服务器请先按「根证书轮换和终端分发」完成初始化。统一工作台按登录用户生成安装包，GitHub 发布的是完整 Linux 包、管理员 MSI、源码和校验文件。不要分发一体机包内的 EndpointSetup.exe 模板，它没有邀请信息。
+
+### 发给员工的通知
+
+请在公司网络内用自己的账号登录统一工作台，在首页点击「下载 Windows 安装程序」。双击 TrustForge-Setup.exe，确认系统授权。安装完成后将电脑名和设备编号告知 IT。不要转发安装包。没有管理员权限、看到证书警告或系统阻止运行时，请联系 IT。
+
+### IT 上线与验收
+
+1. 升级一体机并确认已有离线公钥固定。工作台要能通过受信任的 HTTPS 打开，Windows 本地计算机也应信任企业根 CA。首次接入请在内网完成，可先用企业组策略部署根证书。个人安装包未经 Authenticode 签名，如执行策略要求签名，应先走组织软件审批流程。不能通过跳过 HTTPS 校验引导信任。
+2. 工作台登录用户通过 POST 下载专属安装程序。仅最新一份邀请有效，期限 24 小时，一次使用。程序内含 x64 MSI、平台地址和公开签名公钥，不含现有设备令牌或 CA 私钥。新设备在本机生成凭据，后台仅接收摘要。此前用同一工作台、同一公钥登记的电脑保留原有设备身份与证书代次。升级期间不要删除 ProgramData 中的原文件。集中 DNS 只向 Windows 工作站开放。Windows Server 安装个人包也不会启用员工 DNS，服务器请使用后文管理员部署方式。
+3. 初次安装进入「终端管理中心 → 待确认的办公电脑」。请通过独立渠道核对申请人、设备名称与编号，再批准。待确认请求保留 24 小时，未批准前不能获取策略或 CA 更新。批准后保留电脑在内网约两分钟，确认回报；证书检查仍遵循原计划。已批准的设备纳入根证书切换覆盖率，退役按双人审批流程注销。
+4. 「统一下发策略」填写企业后缀、工作台 IP、主 DNS、可选备用 DNS。当前示例域名 trustforge.internal，工作台和主 DNS 均为 10.0.0.11，备用留空。10.0.0.14 是离线签名机，不要用于 DNS。选择 auto 和仅诊断，观察网卡、网段及策略版本，再切换为启用企业分流。网卡须启用且有 IPv4 地址，按 OpenVPN、TAP-Windows、DCO 或带 OpenVPN 标识的 Wintun 匹配。多个候选会暂停接管。初次接管需通过隧道验证内网 DNS 返回的工作台 IP。显示的网段来自本机地址和掩码，/32、/30 等不代表服务器完整地址池。需要强制限定时仅由 IT 在后台填写一次网关实际 CIDR。
+5. 统一策略作用于通过员工安装程序启用的 Windows 电脑。通过 HTTPS 和设备凭据拉取，独立于 CA 签名包。策略缓存到 managed.json，断开 VPN 在本机清理规则。员工电脑的统一配置优先于手动配置；如需深信服或华为专用手动策略，保留管理员安装方式。后台撤回后，下次成功通信时停止分流，不会自动恢复旧手动文件。完全离线的设备需重新联网才能收到新版本。紧急处理先停用网络任务并按下文 restore。
+6. 在测试电脑上分别验证新装、原位升级、撤回和断开重连，并确认服务器未被接管。员工不需要复制 config.json、signing.pem、network.json 或运行 PowerShell。不要把管理员部署目录打包发给员工。
+
+### 升级和故障处理
+
+- 从 v0.3.1 升级请用原工作台下载新的个人包，在原电脑运行。无需卸载 MSI、注销设备或重新生成密钥。安装前保存原有配置的受控备份，升级后核对后台没有同名新设备、原设备编号不变。旧版已经存在的 network.json 保留，启用集中策略后以后台为准。
+- 邀请 24 小时有效，重新下载会替换旧邀请，成功登记和升级都会消费邀请。安装中断时先查看后台是否已有待确认设备。遇到邀请失效可重新下载运行。签名公钥或平台不符时请联系 IT 核对原工作台，不要删除旧身份。
+- IT 可用管理员 PowerShell 运行以下命令。任务应指向 Program Files 下的客户端。员工 DNS 标志只应在使用个人包的办公电脑上存在。管理员手动部署的服务器无需启用。
+
+```powershell
+Get-ScheduledTask -TaskName TrustForgeAgent,TrustForgeNetwork |
+    ForEach-Object { $_.Actions | Select-Object Execute,Arguments }
+Test-Path "$env:ProgramData\TrustForgeAgent\employee.enabled"
+& "$env:ProgramFiles\TrustForge Endpoint\trustforge-agent.exe" diagnose
+```
+
+- 在 Windows 10/11 试点电脑上分别执行新装和原位升级，检查系统授权提示、管理员批准、心跳、OpenVPN 连接后域名解析以及断开后的规则清理。发布流程使用隔离 Windows Server 运行器验证安装、升级与卸载，未覆盖桌面交互和企业 VPN 网关。
+
 ## v0.3.1 企业终端管理中心
 
 服务端先按本文「现有服务器离线升级」安装完整的一键包，再分批更新客户端。已有 v0.3.0 设备继续接收 CA 更新，网络状态要等新版客户端首次回报才会显示。保留原设备凭据、签名指纹、证书代次和审批记录。升级不更换 CA，不修改 VPN 路由，不要求重新登记。以下示例适用于 x64，部署之后不需要公网。构建机需另备 Go 1.25、wixl 和 msitools。
@@ -454,14 +488,14 @@ sudo sha256sum /var/www/trustforge-ca/root.cer
 
 ### 现有服务器离线升级
 
-适用已安装 90 天续期修复的 v0.1.1 、v0.1.2、v0.1.3、v0.1.4、v0.1.5、v0.2.0 及 v0.2.1 本地一体机。先备份系统，确认本机 Keycloak、平台操作员凭据、SSH 部署助手、step-ca、DNS 及 API 可用，没有运行中的证书任务。将 Linux 包与同版校验文件复制到主机家目录，在维护窗口执行。API 和 DNS 会短暂重启，需重新登录。
+适用已安装 90 天续期修复的 v0.1.1 、v0.1.2、v0.1.3、v0.1.4、v0.1.5、v0.2.0、v0.2.1、v0.3.0 和 v0.3.1 本地一体机。先备份系统，确认本机 Keycloak、平台操作员凭据、SSH 部署助手、step-ca、DNS 及 API 可用，没有运行中的证书任务。将 Linux 包与同版校验文件复制到主机家目录，在维护窗口执行。API 和 DNS 会短暂重启，需重新登录。
 
 ```bash
 cd ~
-sha256sum -c trustforge-0.3.1-linux.tar.gz.sha256 &&
+sha256sum -c trustforge-0.3.2-linux.tar.gz.sha256 &&
 update=$(mktemp -d "$HOME/trustforge-update.XXXXXXXX") &&
-tar -xzf trustforge-0.3.1-linux.tar.gz -C "$update" &&
-cd "$update/trustforge-0.3.1-linux" &&
+tar -xzf trustforge-0.3.2-linux.tar.gz -C "$update" &&
+cd "$update/trustforge-0.3.2-linux" &&
 sudo bash deploy/upgrade-ca.sh
 ```
 

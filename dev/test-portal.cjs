@@ -38,6 +38,7 @@ run(fs.readFileSync('TrustForge.Api/Console/console.js','utf8').replace('\nstart
  assert.match(get('#content').innerHTML,/&lt;venti&gt;/);
  assert.doesNotMatch(get('nav').innerHTML,/运维|DNS|证书|审计/);
  assert.ok(!calls.includes('/api/v1/console'));
+ assert.match(get('#content').innerHTML,/data-action="employeeSetup"/);
  grants=['tf-access-nextcloud','tf-access-stalwart','tf-access-technitium'];
  await run('load()');
  const html=get('#content').innerHTML;

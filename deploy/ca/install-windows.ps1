@@ -1,8 +1,11 @@
 #Requires -RunAsAdministrator
-param([string]$EnrollmentDirectory = $PSScriptRoot)
+param([string]$EnrollmentDirectory = $PSScriptRoot, [string]$ExpectedPin = '', [switch]$Employee)
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $EnrollmentDirectory
-$pin = Read-Host 'Offline signing PEM SHA256'
+$pin = $ExpectedPin
+if (!$pin) { $pin = Read-Host 'Offline signing PEM SHA256' }
+# Server editions may enroll for CA updates but never opt into workstation DNS.
+$workstation = $Employee -and (Get-CimInstance Win32_OperatingSystem).ProductType -eq 1
 if ((Get-FileHash .\signing.pem -Algorithm SHA256).Hash -ne $pin) { throw 'Signing key mismatch' }
 $config = Get-Content .\config.json -Raw -Encoding UTF8 | ConvertFrom-Json
 if ($config.pin -ne $pin -or $config.token -notmatch '^[a-f0-9]{64}$') { throw 'Invalid device configuration' }
@@ -21,6 +24,9 @@ if ($LASTEXITCODE) { throw 'Owner setup failed' }
 if ((Get-Item .).FullName -ne $dir) {
     Copy-Item -LiteralPath '.\config.json','.\signing.pem' -Destination $dir -Force
     if (Test-Path .\network.json) { Copy-Item .\network.json -Destination $dir -Force }
+}
+if ($workstation) {
+    New-Item -ItemType File -Path "$dir\employee.enabled" -Force | Out-Null
 }
 $exe = Join-Path $PSScriptRoot 'trustforge-agent.exe'
 if ($PSScriptRoot -ne "$env:ProgramFiles\TrustForge Endpoint") {

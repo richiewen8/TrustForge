@@ -350,7 +350,7 @@ check_package_tree() {
         deploy/bare-metal/connect-dns-sso.py deploy/bare-metal/portal/setup.py deploy/bare-metal/portal/index.html
         deploy/bare-metal/setup-dr.sh deploy/bare-metal/trustforge-dr.py docs/VMWARE-RECOVERY.md
         deploy/ca/setup.sh deploy/ca/rotate.py deploy/ca/install-linux.sh deploy/ca/install-windows.ps1
-        deploy/ca/trustforge-agent deploy/ca/trustforge-agent.exe deploy/ca/TrustForgeEndpoint.msi
+        deploy/ca/trustforge-agent deploy/ca/trustforge-agent.exe deploy/ca/TrustForgeEndpoint.msi deploy/ca/EndpointSetup.exe
         deploy/bare-metal/portal/portal.css deploy/bare-metal/portal/portal.js
         deploy/bare-metal/portal/theme/theme.properties deploy/bare-metal/enable-ca-http.sh
         remote-helper/trustforge-certctl remote-helper/README.md

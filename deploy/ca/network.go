@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/netip"
@@ -15,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -40,7 +42,13 @@ type Binding struct {
 	Index  int
 	Server string
 }
+type Distribution struct {
+	Revision int64
+	Policy   *Policy
+}
 type Report struct {
+	Revision                          int64
+	Adapter, Prefix                   string
 	VPN                               string
 	HasBackup                         bool
 	OS                                string
@@ -65,6 +73,10 @@ func validPolicy(p Policy, host string) bool {
 	seen := map[string][]netip.Prefix{}
 	for _, t := range p.tunnels() {
 		if t.iface == "" && t.cidr == "" && !t.native {
+			continue
+		}
+		if t.name == "openvpn" && t.iface == "auto" && t.cidr == "auto" {
+			seen["auto"] = nil
 			continue
 		}
 		prefix, e := netip.ParsePrefix(t.cidr)
@@ -102,13 +114,13 @@ func validPolicy(p Policy, host string) bool {
 	return p.Primary != p.Secondary
 }
 func matchTunnel(p Policy, iface net.Interface, addresses []net.Addr) bool {
-	if iface.Name != p.Interface || iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+	if (p.Interface != "auto" && iface.Name != p.Interface) || iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
 		return false
 	}
 	prefix, _ := netip.ParsePrefix(p.CIDR)
 	for _, addr := range addresses {
 		a, e := netip.ParsePrefix(addr.String())
-		if e == nil && prefix.Contains(a.Addr()) {
+		if e == nil && a.Addr().Is4() && a.Addr().IsGlobalUnicast() && (prefix.Contains(a.Addr()) || (p.Interface == "auto" && p.CIDR == "auto")) {
 			return true
 		}
 	}
@@ -215,13 +227,65 @@ type networkOps struct {
 	empty  func(int) error
 }
 
+func autoIndexes() (map[int]bool, error) {
+	indexes := map[int]bool{}
+	if runtime.GOOS != "windows" {
+		return indexes, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	ps := filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+	out, e := exec.CommandContext(ctx, ps, "-NoProfile", "-NonInteractive", "-Command",
+		`$ErrorActionPreference='Stop'; Get-NetAdapter -IncludeHidden | Where-Object { $_.InterfaceDescription -match 'OpenVPN|TAP-Windows|ovpn-dco' -or ($_.InterfaceDescription -match 'Wintun' -and $_.Name -match 'OpenVPN|ovpn') } | ForEach-Object { $_.ifIndex }`).Output()
+	if e != nil {
+		return nil, e
+	}
+	for _, value := range strings.Fields(string(out)) {
+		i, err := strconv.Atoi(value)
+		if err != nil {
+			return nil, err
+		}
+		indexes[i] = true
+	}
+	return indexes, nil
+}
+
+func autoCandidate(i net.Interface, indexes map[int]bool) bool {
+	if runtime.GOOS == "windows" {
+		return indexes[i.Index]
+	}
+	return strings.HasPrefix(i.Name, "tun") || strings.HasPrefix(i.Name, "tap") || strings.HasPrefix(i.Name, "ovpn") || strings.HasPrefix(i.Name, "openvpn")
+}
+
+func observedPrefix(i *net.Interface, p Policy) string {
+	addresses, _ := i.Addrs()
+	for _, a := range addresses {
+		if matchTunnel(p, *i, []net.Addr{a}) {
+			prefix, _ := netip.ParsePrefix(a.String())
+			return prefix.Masked().String()
+		}
+	}
+	return ""
+}
+
 func detect(p Policy) (*net.Interface, error) {
 	ifaces, e := net.Interfaces()
 	if e != nil {
 		return nil, e
 	}
+	var found *net.Interface
+	var indexes map[int]bool
+	if p.Interface == "auto" {
+		indexes, e = autoIndexes()
+		if e != nil {
+			return nil, e
+		}
+	}
 	for _, i := range ifaces {
-		if i.Name != p.Interface {
+		if p.Interface == "auto" && !autoCandidate(i, indexes) {
+			continue
+		}
+		if p.Interface != "auto" && i.Name != p.Interface {
 			continue
 		}
 		addrs, e := i.Addrs()
@@ -229,10 +293,13 @@ func detect(p Policy) (*net.Interface, error) {
 			return nil, e
 		}
 		if matchTunnel(p, i, addrs) {
-			return &i, nil
+			if found != nil {
+				return nil, errors.New("multiple OpenVPN adapters")
+			}
+			found = &i
 		}
 	}
-	return nil, nil
+	return found, nil
 }
 
 func empty(index int) error {
@@ -270,6 +337,18 @@ func (ops networkOps) selectVPN(p Policy, r *Report) (Policy, *net.Interface, er
 			r.VPN = "multiple"
 			return p, nil, nil
 		}
+		r.Adapter = link.Name
+		r.Prefix = observedPrefix(link, candidate)
+		if candidate.Interface == "auto" {
+			candidate.Interface = link.Name
+			if candidate.CIDR == "auto" {
+				// Persist a binding to this link only. A point-to-point prefix is not the server pool.
+				candidate.CIDR = r.Prefix
+				if prefix, err := netip.ParsePrefix(candidate.CIDR); err != nil || prefix.Bits() < 8 {
+					return p, nil, errors.New("missing tunnel address")
+				}
+			}
+		}
 		selected, found, r.VPN, native = candidate, link, t.name, t.native
 	}
 	if native {
@@ -290,11 +369,13 @@ func (ops networkOps) reconcile(dir string, p Policy, host string, r *Report, di
 	if !exists && !os.IsNotExist(err) {
 		return err
 	}
+	automatic := p.Interface == "auto"
 	var link *net.Interface
 	if !disabled {
 		p, link, err = ops.selectVPN(p, r)
 		if err != nil {
-			return err
+			r.VPN = "multiple"
+			link = nil
 		}
 	}
 	if exists && (link == nil || old.Policy != p || old.Index != link.Index) {
@@ -329,6 +410,9 @@ func (ops networkOps) reconcile(dir string, p Policy, host string, r *Report, di
 			r.Mode = "secondary"
 		} else {
 			r.Mode = "unreachable"
+			if automatic && !exists {
+				return nil
+			}
 		}
 	}
 	if !exists {
@@ -352,6 +436,20 @@ func network(dir string, cfg Config, action string) error {
 	}
 	var p Policy
 	data, e := os.ReadFile(filepath.Join(dir, "network.json"))
+	var current Distribution
+	cache := filepath.Join(dir, "managed.json")
+	if raw, err := os.ReadFile(cache); err == nil {
+		if json.Unmarshal(raw, &current) != nil || current.Revision < 1 {
+			return errors.New("invalid managed policy")
+		}
+		if current.Policy == nil {
+			e = os.ErrNotExist
+		} else {
+			data, e = json.Marshal(current.Policy)
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
 	disabled := os.IsNotExist(e) || action == "restore"
 	if !disabled && (e != nil || json.Unmarshal(data, &p) != nil || !validPolicy(p, base.Hostname())) {
 		if action != "diagnose" {
@@ -361,7 +459,7 @@ func network(dir string, cfg Config, action string) error {
 		}
 		return errors.New("invalid network.json")
 	}
-	r := Report{OS: runtime.GOOS, HasBackup: p.Secondary != ""}
+	r := Report{Revision: current.Revision, OS: runtime.GOOS, HasBackup: p.Secondary != ""}
 	if action != "diagnose" {
 		e = (networkOps{detect, resolves, configure, empty}).reconcile(dir, p, base.Hostname(), &r, disabled)
 		if e != nil {
@@ -408,11 +506,33 @@ func network(dir string, cfg Config, action string) error {
 		if err != nil {
 			return err
 		}
+		_, employeeErr := os.Stat(filepath.Join(dir, "employee.enabled"))
+		managed := runtime.GOOS == "windows" && employeeErr == nil
+		if managed {
+			req.Header.Set("X-TrustForge-Policy", "1")
+		}
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Authorization", "Device "+cfg.Token)
 		resp, err := client.Do(req)
 		if err != nil {
 			return err
+		}
+		if managed && resp.StatusCode == 200 {
+			defer resp.Body.Close()
+			var next Distribution
+			body, err := io.ReadAll(io.LimitReader(resp.Body, 4097))
+			if err != nil || len(body) > 4096 || json.Unmarshal(body, &next) != nil || next.Revision <= current.Revision ||
+				(next.Policy != nil && (!validPolicy(*next.Policy, base.Hostname()) || next.Policy.Interface != "auto" || next.Policy.SangforInterface != "" || next.Policy.HuaweiInterface != "")) {
+				return errors.New("invalid managed DNS policy")
+			}
+			if err = save(cache, body); err != nil {
+				return err
+			}
+			applied := Policy{}
+			if next.Policy != nil {
+				applied = *next.Policy
+			}
+			return (networkOps{detect, resolves, configure, empty}).reconcile(dir, applied, base.Hostname(), &Report{}, next.Policy == nil)
 		}
 		resp.Body.Close()
 		if resp.StatusCode == 204 {

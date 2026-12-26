@@ -3,6 +3,12 @@ using System.Text.Json;
 using TrustForge.Api;
 using static TrustForge.Api.CaLifecycle;
 
+if(args is ["--windows",var scenario,var packageDirectory])
+{
+    await WindowsInstall.Verify(scenario,packageDirectory);
+    return;
+}
+
 var folder=Path.Combine(Path.GetTempPath(),"trustforge-ca-"+Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(Path.Combine(folder,"queue"));
 Directory.SetCurrentDirectory(folder);
@@ -53,6 +59,35 @@ Expect(Admin("a","approve","activate-"+digest),200);
 Expect(Admin("a","approve","activate-"+digest),409);
 Expect(Admin("b","approve","activate-"+digest),200);
 if(!File.Exists("queue/activate-"+digest)) throw new Exception("Activation missing");
+StateFile("idle");
+var ctx=new DefaultHttpContext();
+ctx.Request.Host=new HostString("portal.corp.test");
+ctx.User=new ClaimsPrincipal(new ClaimsIdentity(new[]{new Claim("sub","employee")},"test"));
+var split=JsonSerializer.Serialize(new SplitDns("corp.test","10.0.0.11","10.0.0.11"));
+Expect(Submit(new("policy",split.Replace("corp.test","evil.test")),ctx.User,logs,ctx.Response),400);
+Expect(Submit(new("policy",split),ctx.User,logs,ctx.Response),200);
+Expect(Network(net,req,req.HttpContext.Response),204);
+req.Headers["X-TrustForge-Policy"]="1";
+Expect(Network(net with {OS="linux"},req,req.HttpContext.Response),204);
+Expect(Network(net,req,req.HttpContext.Response),200);
+Expect(Network(net with {Revision=1},req,req.HttpContext.Response),204);
+Expect(Admin("a","withdraw",""),200);
+Expect(Network(net with {Revision=1},req,req.HttpContext.Response),200);
+File.WriteAllText("EndpointSetup.exe","MZfixture");
+File.WriteAllText("signing.pem","test public key");
+var pin=Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes("signing.pem")));
+File.WriteAllText("status.json",JsonSerializer.Serialize(new {phase="idle",counter=1,pin,updated=now}));
+var installer=(Microsoft.AspNetCore.Http.HttpResults.FileContentHttpResult)Installer(ctx);
+var content=installer.FileContents.ToArray();
+var len=BitConverter.ToInt32(content,content.Length-4);
+var meta=JsonSerializer.Deserialize<JsonElement>(content.AsSpan(content.Length-4-len,len));
+var join=new Join("employee-pc",digest,meta.GetProperty("invite").GetString()!);
+Expect(Apply(join),204);
+Expect(Apply(join),401);
+var waiting=JsonSerializer.SerializeToElement(((IValueHttpResult)Status()).Value).GetProperty("waiting")[0];
+Expect(Admin("a","accept",waiting.GetProperty("id").GetString()!),200);
+Expect(Admin("a","accept",waiting.GetProperty("id").GetString()!),409);
+Console.WriteLine("PASS: personal installer, replay prevention, approvals, policy distribution and withdrawal");
 Console.WriteLine("PASS: distinct approvals, device authentication and coverage gates");
 Directory.SetCurrentDirectory(Path.GetTempPath());
 Directory.Delete(folder,true);

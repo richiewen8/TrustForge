@@ -76,7 +76,7 @@ async function api(path,method='GET',data,key){
    (p.errors&&Object.values(p.errors).flat().join(' '))||({403:'当前账号没有操作权限',404:'未找到对应资源',409:'资源状态已改变，请刷新'})[r.status]||'请求失败 '+r.status);
  }
  if(r.status===204)return;
- return path.includes('/pem?')||path.startsWith('admin/ca-client/')?r.blob():r.json();
+ return path==='workspace/installer'||path.includes('/pem?')||path.startsWith('admin/ca-client/')?r.blob():r.json();
 }
 $('#signin').onsubmit=async e=>{
  e.preventDefault();const f=e.target;f.querySelector('button').disabled=true;f.querySelector('output').textContent='';
@@ -378,21 +378,24 @@ function endpointPanel(actions,search){
  const ds=lifecycle.devices, vpn={openvpn:'OpenVPN',sangfor:'深信服 SSL VPN',huawei:'华为防火墙 VPN',multiple:'多个隧道同时连接'}, modes={native:'仅诊断',primary:'主 DNS',secondary:'备用 DNS',offline:'未匹配 VPN',disabled:'未配置分流',conflict:'配置冲突',unreachable:'主备均不可达'};
  const recent=d=>d.heartbeat*1000>Date.now()-600000;
  const check=(name,ok)=>tag(name+(ok?' ✓':' ×'),ok?'good':'bad');
- actions.innerHTML=btn('go','刷新','endpoints')+btn('networkPolicy','导出分流策略')+btn('rotation','登记设备','enroll','primary');
- return table('终端 · '+ds.filter(recent).length+' / '+ds.length+' 最近 10 分钟在线','设备 / 系统|VPN 分流|DNS 探测|最近网络回报|最近诊断|操作',ds.map(d=>{
+ actions.innerHTML=btn('go','刷新','endpoints')+btn('networkPolicy','手动策略')+btn('publishPolicy','统一下发策略','','primary')+btn('rotation','登记设备','enroll','primary');
+ const p=lifecycle.policy;
+ return table('办公终端策略','版本|域名 / 模式|DNS|操作',[row('v'+(lifecycle.revision||0),p?esc(p.domain)+' · '+(p.openVPNNative?'仅诊断':'分流'):'未启用',p?esc([p.primary,p.secondary].filter(Boolean).join(' / ')):'—',p?btn('withdrawPolicy','撤回'):'—')])+
+ ((lifecycle.waiting||[]).length?table('待确认的办公电脑','申请人|计算机名|设备编号|操作',lifecycle.waiting.map(d=>row(esc(d.user),esc(d.name),esc(d.id.slice(0,12)),btn('accept','批准',d.id)+btn('reject','拒绝',d.id)))):'')+
+ table('终端 · '+ds.filter(recent).length+' / '+ds.length+' 最近 10 分钟在线','设备 / 系统|VPN 分流|DNS 探测|最近网络回报|最近诊断|操作',ds.map(d=>{
   const n=d.network,t=d.diagnostic;
-  return row('<strong>'+esc(d.name)+'</strong><small>'+esc(n?.os||'未回报')+'</small>',
-   n?esc(vpn[n.vpn?.replace('-native','')]||'')+tag(modes[n.mode],['native','primary'].includes(n.mode)?'good':'warn'):'—',
+  return row('<strong>'+esc(d.name)+'</strong><small>'+esc(n?.os||'未回报')+(n?.revision?' · v'+esc(n.revision):'')+'</small>',
+   n?esc(vpn[n.vpn?.replace('-native','')]||'')+'<small>'+esc([n.adapter,n.prefix].filter(Boolean).join(' · '))+'</small>'+tag(modes[n.mode],['native','primary'].includes(n.mode)?'good':'warn'):'—',
    ['primary','secondary','unreachable'].includes(n?.mode)?check('主',n.primary)+(n.hasBackup?check('备',n.secondary):''):'—',
    n?date(d.heartbeat*1000)+(recent(d)?'':tag('已过期','warn')):'等待新版客户端',
    d.pending?'等待终端响应':t?check('系统解析',t.system)+check('HTTPS',t.https)+'<small>'+date(d.tested*1000)+'</small>':'—',
    (d.pending?'':btn('diagnoseEndpoint','一键诊断',d.id))+btn('retireCA','注销',d.id));
- }),search,'登记设备后，请使用专属 config.json 和签名公钥安装客户端。')+
+ }),search,'员工在工作台首页下载 Windows 安装程序，安装后在此批准。')+
  table('客户端与接入','平台|下载|说明',[
  row('Windows x64',btn('caDownload','下载 MSI','TrustForgeEndpoint.msi'),'安装后以管理员身份完成登记或迁移。'),
  row('Linux x64',btn('caDownload','客户端','trustforge-agent')+btn('caDownload','安装脚本','install-linux.sh'),'使用 systemd-resolved，需独立 VPN 网卡。'),
  row('离线签名公钥',lifecycle.state.pin?btn('caDownload','下载公钥','signing.pem'):'请先固定公钥',esc(lifecycle.state.pin||'—'))])+
- '<p>网络策略由终端管理员在本地安装。诊断请求有效期 15 分钟，终端能访问工作台时才会回报。断网时请在本机执行 diagnose。</p>';
+ '<p>员工在工作台首页下载个人安装包。Windows Server 和 Linux 可使用手动策略。诊断请求有效期 15 分钟，终端能访问工作台时才会回报。断网时请在本机执行 diagnose。</p>';
 }
 function render(){
  if(workspace&&['desk','profile'].includes(page))return;
@@ -580,6 +583,28 @@ function saveFile(blob,name){
  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),10000);
 }
 async function act(a,id){
+ if(a==='employeeSetup')return saveFile(await api('workspace/installer','POST',{}),'TrustForge-Setup.exe');
+ if(a==='accept'||a==='reject'){
+  const app=lifecycle.waiting.find(d=>d.id===id);
+  return modal(a==='accept'?'批准办公电脑':'拒绝接入','<p>'+esc(app.user)+' · '+esc(app.name)+'</p><p>请核对电脑显示的设备编号 '+esc(id.slice(0,12))+'。批准后设备纳入 CA 分发范围。</p>','确认',async()=>{
+   await api('admin/ca-lifecycle','POST',{action:a,value:id});return '已处理';
+  });
+ }
+ if(a==='withdrawPolicy')return modal('撤回分流策略','<p>所有已启用集中管理的办公电脑下次联网时将移除本平台管理的分流规则。</p>','撤回',async()=>{
+  await api('admin/ca-lifecycle','POST',{action:'withdraw',value:''});return '撤回已发布';
+ });
+ if(a==='publishPolicy'){
+  const p=lifecycle.policy||{};
+  return modal('统一下发 OpenVPN 策略',field('domain','企业域名',p.domain||location.hostname.split('.').slice(1).join('.'))+
+   field('portalIP','工作台 IPv4',p.portalIP)+field('primary','主 DNS',p.primary)+field('secondary','备用 DNS（可选）',p.secondary,'text','')+
+   field('cidr','VPN 地址池（auto 自动识别本机地址，或指定 CIDR）',p.cidr||'auto')+
+   select('mode','管理模式',{native:'仅诊断',split:'启用企业分流'},p.openVPNNative===false?'split':'native')+
+   '<p>应用于新版 Windows 办公终端。自动检测网卡，不修改服务器 DNS。请先用仅诊断模式核对终端上报的网段。</p>','发布到办公电脑',async d=>{
+    d.openVPNNative=d.mode==='native';delete d.mode;d.interface='auto';
+    const result=await api('admin/ca-lifecycle','POST',{action:'policy',value:JSON.stringify(d)});
+    return '已发布策略 v'+result.revision;
+   });
+ }
  if(a==='diagnoseEndpoint'){
   await api('admin/ca-lifecycle','POST',{action:'diagnose',value:id});return load();
  }

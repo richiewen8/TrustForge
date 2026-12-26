@@ -80,6 +80,8 @@ internal static class ConsoleEndpoints
 
         api.MapGet("/ca", CaCenter.Status).RequireAuthorization("CertificateReader");
 
+        api.MapPost("/workspace/installer", (HttpContext ctx)=>CaLifecycle.Installer(ctx))
+            .RequireAuthorization(policy => policy.RequireAuthenticatedUser().RequireClaim("azp","tf-portal"));
         api.MapGet("/workspace", (ClaimsPrincipal user, HttpContext ctx) =>
         {
             ctx.Response.Headers.CacheControl = "no-store";
@@ -159,6 +161,8 @@ internal static class ConsoleEndpoints
         admin.MapGet("/ca-lifecycle", CaLifecycle.Status);
         admin.MapGet("/ca-client/{name}", CaLifecycle.Download);
         admin.MapPost("/ca-lifecycle", CaLifecycle.Submit);
+        api.MapPost("/endpoint/apply", CaLifecycle.Apply).AllowAnonymous()
+            .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(2048));
         api.MapPost("/endpoint", CaLifecycle.Network).AllowAnonymous()
             .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(2048));
         api.MapPost("/ca-agent", CaLifecycle.Report).AllowAnonymous()
