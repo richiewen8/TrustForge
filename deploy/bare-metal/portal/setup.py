@@ -15,7 +15,76 @@ ROLES = ['PlatformAdmin', 'CertificateOperator', 'Auditor',
          'tf-access-nextcloud', 'tf-access-technitium', 'tf-access-stalwart']
 
 
+def repair_account(kc):
+    # Imported realms may lack the built-in basic and roles scopes. Only project
+    # existing permissions and restore read-only self-service for the bundled realm.
+    call = kc.call
+    realm = call('')
+    if not realm.get('registrationEmailAsUsername') and not realm.get('registrationAllowed') and not realm.get('editUsernameAllowed'):
+        profile = call('users/profile')
+        username, = [a for a in profile['attributes'] if a['name']=='username']
+        username['permissions']['edit'] = ['admin']
+        call('users/profile', profile, method='PUT')
+        saved, = [a for a in call('users/profile')['attributes'] if a['name']=='username']
+        if saved['permissions']['edit'] != ['admin']:
+            raise SystemExit('无法限制登录名仅由管理员修改')
+        call('', {'editUsernameAllowed':True}, method='PUT')
+    clients = call('clients?clientId=account-console')
+    if len(clients) != 1 or clients[0]['clientId'] != 'account-console':
+        raise SystemExit('请检查 Keycloak 内置 account-console 客户端')
+    path = 'clients/' + clients[0]['id']
+    models = path + '/protocol-mappers/models'
+    direct = call(models)
+    effective = list(direct)
+    for scope in call(path+'/default-client-scopes'):
+        effective.extend(call('client-scopes/'+scope['id']+'/protocol-mappers/models'))
+    mapper = identity['mapper']
+    target = 'resource_access.account.roles'
+    claims = {'access.token.claim':'true', 'id.token.claim':'false',
+              'introspection.token.claim':'true'}
+    desired = [
+        mapper('tf-account-audience','oidc-audience-mapper',
+               {**claims,'included.client.audience':'account'}),
+        mapper('tf-account-subject','oidc-sub-mapper',claims),
+        mapper('tf-account-roles','oidc-usermodel-client-role-mapper',
+               {**claims,'usermodel.clientRoleMapping.clientId':'account',
+                'claim.name':target,'multivalued':'true','jsonType.label':'String'})
+    ]
+    for m in desired:
+        def covers(other):
+            c = other.get('config',{})
+            if other['protocolMapper'] != m['protocolMapper'] or c.get('access.token.claim','true')!='true':
+                return False
+            if m['name']=='tf-account-roles':
+                return (c.get('claim.name') in (target,'resource_access.${client_id}.roles')
+                        and c.get('usermodel.clientRoleMapping.clientId','') in ('','account'))
+            return all(c.get(k)==v for k,v in m['config'].items() if k.startswith('included.'))
+        if any(covers(other) for other in effective):
+            continue
+        if any(other['name']==m['name'] for other in direct):
+            raise SystemExit('account-console 映射冲突 '+m['name'])
+        call(models,m)
+
+    account, = call('clients?clientId=account')
+    aid = account['id']
+    role = call('clients/'+aid+'/roles/view-profile')
+    if role.get('composite') or role['containerId'] != aid:
+        raise SystemExit('拒绝映射自定义的账户权限')
+    # Legacy imports can omit the realm default role on individual accounts.
+    # Limit the read-only claim to the built-in public interactive client.
+    console = call(path)
+    if not console.get('publicClient') or console.get('serviceAccountsEnabled'):
+        raise SystemExit('请核对 account-console 客户端类型')
+    scoped = mapper('tf-account-read-self','oidc-hardcoded-role-mapper',{'role':'account.view-profile'})
+    existing = next((item for item in direct if item['name']==scoped['name']),None)
+    if not existing:
+        call(models,scoped)
+    elif existing['protocolMapper'] != scoped['protocolMapper'] or existing['config'].get('role')!='account.view-profile':
+        raise SystemExit('account-console 只读映射冲突')
+
+
 def configure(kc, host):
+    repair_account(kc)
     kc.ensure_scopes()
     call = kc.call
     origin = 'https://' + host
@@ -119,4 +188,8 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    if sys.argv[1:] == ['--repair-account']:
+        repair_account(identity['Keycloak'](8280, identity['read_env'](ROOT/'secrets/oidc-credentials.env')))
+        print('已核对 account-console 映射，请退出旧会话后重新登录。')
+    else:
+        main()

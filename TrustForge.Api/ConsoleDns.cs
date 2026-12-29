@@ -4,8 +4,9 @@ using System.Text.RegularExpressions;
 
 namespace TrustForge.Api;
 
-internal sealed record ConsoleRecord(string Zone, string Name, string Type, string Value, int Ttl, string Action, string? Previous);
-internal sealed record ZoneEntry(string Name, string Type, string? Value, uint Ttl, bool Locked, bool Disabled=false);
+internal sealed record ConsoleRecord(string Zone, string Name, string Type, string Value, int Ttl, string Action, string? Previous,
+    ushort? Preference = null, ushort? PreviousPreference = null);
+internal sealed record ZoneEntry(string Name, string Type, string? Value, uint Ttl, bool Locked, bool Disabled=false, ushort? Preference=null);
 
 public sealed partial class TechnitiumDnsChallengeProvider
 {
@@ -24,17 +25,18 @@ public sealed partial class TechnitiumDnsChallengeProvider
             foreach (var r in doc.RootElement.GetProperty("response").GetProperty("records").EnumerateArray())
             {
                 var type = r.GetProperty("type").GetString();
-                string? key = type switch { "A" or "AAAA" => "ipAddress", "TXT" => "text", "CNAME" => "cname", _ => null };
+                string? key = type switch { "A" or "AAAA" => "ipAddress", "TXT" => "text", "CNAME" => "cname", "MX" => "exchange", _ => null };
                 if (key is null || !r.GetProperty("rData").TryGetProperty(key, out var value)) continue;
                 var name = r.GetProperty("name").GetString() ?? "";
                 items.Add(new ZoneEntry(name, type!, value.GetString(), r.GetProperty("ttl").GetUInt32(),
-                    Protected(name, zone) || r.TryGetProperty("disabled", out var disabled) && disabled.GetBoolean(),
-                    r.TryGetProperty("disabled", out var off) && off.GetBoolean()));
+                    Protected(name, zone) || (type=="MX" && value.GetString()==".") || r.TryGetProperty("disabled", out var disabled) && disabled.GetBoolean(),
+                    r.TryGetProperty("disabled", out var off) && off.GetBoolean(),
+                    type=="MX" ? r.GetProperty("rData").GetProperty("preference").GetUInt16() : null));
             }
             return Results.Ok(items);
         }
         if (string.IsNullOrWhiteSpace(change.Name) || string.IsNullOrWhiteSpace(change.Value)
-            || change.Action is not ("add" or "update" or "delete") || change.Type is not ("A" or "AAAA" or "CNAME" or "TXT"))
+            || change.Action is not ("add" or "update" or "delete") || change.Type is not ("A" or "AAAA" or "CNAME" or "TXT" or "MX"))
             return Results.BadRequest();
         string owner = change.Name.TrimEnd('.').ToLowerInvariant();
         if (owner.Length > 253 || !Regex.IsMatch(owner, @"^[a-z0-9_-]{1,63}(\.[a-z0-9_-]{1,63})*$")
@@ -48,7 +50,30 @@ public sealed partial class TechnitiumDnsChallengeProvider
         form["overwrite"] = "false";
         var old = change.Action == "update" ? change.Previous : change.Value;
         if (string.IsNullOrEmpty(old)) return Results.BadRequest();
-        if (change.Type == "TXT")
+        if (change.Type == "MX")
+        {
+            static string Normalize(string name) {
+                var value=name.Trim().ToLowerInvariant();
+                return value.EndsWith('.') ? value[..^1] : value;
+            }
+            static bool ValidExchange(string name) => name.Length<=253 && name.Contains('.') &&
+                !System.Net.IPAddress.TryParse(name,out _) &&
+                name.Split('.').All(label=>label.Length is >0 and <=63 && label[0]!='-' && label[^1]!='-' &&
+                    label.All(c=>char.IsAsciiLetterOrDigit(c) || c=='-'));
+            var exchange=Normalize(change.Value);
+            var previous=Normalize(old);
+            var preference=change.Action=="update" ? change.PreviousPreference : change.Preference;
+            if (preference is null || change.Preference is null || !ValidExchange(exchange) || !ValidExchange(previous))
+                return Results.BadRequest(new {error="MX 需要完整邮件服务器域名和 0–65535 的优先级 / Enter a mail server hostname and preference (0–65535)"});
+            form["exchange"]=previous;
+            form["preference"]=preference.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            if(change.Action=="update")
+            {
+                form["newExchange"]=exchange;
+                form["newPreference"]=change.Preference.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            }
+        }
+        else if (change.Type == "TXT")
         {
             if (change.Action == "add") form["text"] = change.Value;
             else form["characterStringsBase64"] = Convert.ToBase64String(Encoding.UTF8.GetBytes(old));

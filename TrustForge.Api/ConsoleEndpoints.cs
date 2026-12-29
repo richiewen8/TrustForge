@@ -26,6 +26,12 @@ internal static class ConsoleEndpoints
         services.AddHttpClient("ConsoleIdentity", c => c.Timeout = TimeSpan.FromSeconds(12))
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
         services.AddScoped<ConsoleIdentity>();
+        services.AddHttpClient("Mailnora", c => c.Timeout = TimeSpan.FromSeconds(10))
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect=false, UseCookies=false });
+        services.AddSingleton<EnterpriseMail>();
+        services.AddSingleton<SignatureSync>();
+        services.AddHostedService(p=>p.GetRequiredService<SignatureSync>());
+        services.AddHostedService(p=>p.GetRequiredService<EnterpriseMail>());
         services.AddSingleton<ConsoleSessions>();
         services.AddScoped<CertificateHealth>();
         services.AddScoped<LifecycleStore>();
@@ -86,19 +92,30 @@ internal static class ConsoleEndpoints
             .RequireAuthorization(policy => policy.RequireAuthenticatedUser().RequireClaim("azp","tf-portal"));
         api.MapPost("/workspace/installer", (HttpContext ctx)=>CaLifecycle.Installer(ctx))
             .RequireAuthorization(policy => policy.RequireAuthenticatedUser().RequireClaim("azp","tf-portal"));
-        api.MapGet("/workspace", (ClaimsPrincipal user, HttpContext ctx) =>
+        api.MapGet("/workspace", (ClaimsPrincipal user, HttpContext ctx, SignatureSync signatures, EnterpriseMail mail, PermissionCenter center, IConfiguration configuration) =>
         {
+            if(user.IsInRole("tf-access-stalwart") && Guid.TryParse(user.FindFirstValue("sub"),out var id)
+                && SignatureSync.State(id) is "sigQueued" or "sigMissing" or "sigUnbound")
+                signatures.Request(id,id.ToString(),force:false);
             ctx.Response.Headers.CacheControl = "no-store";
             return Results.Ok(new {
                 subject = user.FindFirstValue("sub"),
+                mailbox = Guid.TryParse(user.FindFirstValue("sub"),out var subject) ? mail.Workspace(subject,user.IsInRole("tf-access-stalwart")) : null,
+                mailAdminDomain = MailDelegation.WorkspaceDomain(user,center,configuration),
                 name = user.FindFirstValue("preferred_username"),
                 email = user.FindFirstValue("email"),
                 roles = user.FindAll("role").Select(c => c.Value).Where(r => r is
-                    "PlatformAdmin" or "CertificateOperator" or "Auditor" or
+                    "SuperAdmin" or "PlatformAdmin" or "ApplicationAdmin" or "Employee" or "MailboxAdmin" or "DnsAdmin" or "CloudAdmin" or "Inheritance" or "CertificateOperator" or "Auditor" or
                     "tf-access-nextcloud" or "tf-access-stalwart" or "tf-access-technitium").Distinct()
             });
         }).RequireAuthorization(policy => policy.RequireAuthenticatedUser().RequireClaim("azp", "tf-portal"));
 
+        api.MapGet("/application-console",(ClaimsPrincipal user,IOptions<TechnitiumDnsOptions> dns)=>Results.Ok(new{
+            subject=user.FindFirstValue("sub"),name=user.FindFirstValue("preferred_username"),
+            roles=user.FindAll("role").Select(c=>c.Value),
+            zones=user.IsInRole("DnsAdmin")?dns.Value.AllowedZones.Where(z=>!string.IsNullOrWhiteSpace(z)):Array.Empty<string>(),
+            inventory=new{services=Array.Empty<object>(),certificates=Array.Empty<object>(),jobs=Array.Empty<object>()}
+        })).RequireAuthorization(p=>p.RequireRole(PermissionCenter.Applications));
         api.MapGet("/console", async (ClaimsPrincipal user, ConsoleStore store, IOptions<TechnitiumDnsOptions> dns,
             IConfiguration config, EnrollmentChecks checks, CancellationToken ct) => Results.Ok(new {
                 subject = user.FindFirstValue("sub"),
@@ -154,14 +171,39 @@ internal static class ConsoleEndpoints
         }).RequireAuthorization("CertificateReader");
 
         var admin = api.MapGroup("/admin").RequireAuthorization(policy => policy.RequireRole("PlatformAdmin"));
+        MailDelegation.Map(api,admin);
         admin.AddEndpointFilter(async (context, next) =>
         {
+            var http=context.HttpContext;
+            if(http.Request.Path.StartsWithSegments("/api/v1/admin/users") &&
+               Guid.TryParse(http.Request.RouteValues["id"]?.ToString(),out var target)){
+                var center=http.RequestServices.GetRequiredService<PermissionCenter>();
+                if(http.Request.Path.Value!.EndsWith("/reissue",StringComparison.OrdinalIgnoreCase) && center.ResetStarted(target))
+                    return Results.Conflict(new{error="已进入密码恢复流程，请联系超级管理员"});
+                var protection=center.UserProtection(http.User.IsInRole("SuperAdmin"))(target);
+                if(protection!=null && http.Request.Path.Value!.TrimEnd('/').EndsWith("/mail-access",StringComparison.OrdinalIgnoreCase))
+                    return Results.Conflict(new{error=protection=="super"?"超级管理员账号受保护，请用独立员工账号开通个人邮箱。告警收件人可直接填写已有邮箱。":"请由超级管理员核对该管理员的邮箱授权"});
+                if(protection!=null)
+                    return Results.Conflict(new{error="请在权限中心先处理受保护的管理员角色"});
+            }
             try { return await next(context); }
             catch (Exception e) when (e is HttpRequestException or JsonException or IOException or InvalidOperationException or TaskCanceledException)
             {
                 return Results.Problem("内网服务请求失败，请检查本地 DNS、身份服务及其授权。", statusCode: 502);
             }
         });
+        admin.MapGet("/permissions",(ClaimsPrincipal user,HttpResponse response,PermissionCenter center)=>center.View(user,response));
+        admin.MapPost("/permissions",(PermissionCommand command,ClaimsPrincipal user,ConsoleIdentity kc,PermissionCenter center,CancellationToken ct)=>center.Decide(command,user,kc,ct));
+        admin.MapPost("/users/{id:guid}/reset-password",(Guid id,ReissueRequest body,ClaimsPrincipal user,ConsoleIdentity kc,
+            PermissionCenter center,HttpResponse response,CancellationToken ct)=>center.Reset(id,body.Username,user,kc,response,ct));
+        api.MapGet("/permission-audit",(ClaimsPrincipal user,HttpResponse response,PermissionCenter center)=>center.View(user,response))
+           .RequireAuthorization(p=>p.RequireRole("PlatformAdmin","Auditor"));
+        var dnsAdmin=api.MapGroup("/admin").RequireAuthorization(p=>p.RequireRole("PlatformAdmin","DnsAdmin"));
+        var mailAdmin=api.MapGroup("/admin").RequireAuthorization(p=>p.RequireRole("PlatformAdmin","MailboxAdmin"));
+        var cloud=api.MapGroup("/admin/cloud").RequireAuthorization(p=>p.RequireRole("PlatformAdmin","CloudAdmin"));
+        cloud.MapGet("",(string? search,int? offset,ConsoleIdentity kc,CancellationToken ct)=>kc.Cloud(search,offset??0,null,false,null,ct));
+        cloud.MapPut("/{id:guid}",(Guid id, bool grant,ClaimsPrincipal user,ConsoleIdentity kc,CancellationToken ct)=>
+            kc.Cloud(null,0,id,grant,user.FindFirstValue("sub"),ct));
         admin.MapGet("/ca-lifecycle", CaLifecycle.Status);
         admin.MapGet("/ca-client/{name}", CaLifecycle.Download);
         admin.MapPost("/ca-lifecycle", CaLifecycle.Submit);
@@ -190,25 +232,80 @@ internal static class ConsoleEndpoints
             }
             catch (InvalidOperationException e) { return Results.BadRequest(new { error = e.Message }); }
         });
-        admin.MapGet("/dns/overview", (DnsServerHostedService dns) => dns.Overview());
+        dnsAdmin.MapGet("/dns/overview", (DnsServerHostedService dns) => dns.Overview());
         admin.MapPost("/dns/zones", (NewZone body, TechnitiumDnsChallengeProvider dns, IConfiguration config,
             CancellationToken ct) => dns.CreateZoneAsync(body, config, ct));
-        admin.MapGet("/dns", (string zone, TechnitiumDnsChallengeProvider dns, CancellationToken ct) =>
+        dnsAdmin.MapGet("/dns", (string zone, TechnitiumDnsChallengeProvider dns, CancellationToken ct) =>
             dns.ConsoleRecordsAsync(zone, null, ct));
-        admin.MapPost("/dns", (ConsoleRecord record, TechnitiumDnsChallengeProvider dns, CancellationToken ct) =>
+        dnsAdmin.MapPost("/dns", (ConsoleRecord record, TechnitiumDnsChallengeProvider dns, CancellationToken ct) =>
             dns.ConsoleRecordsAsync(record.Zone, record, ct));
-        admin.MapGet("/users", (string? search, int? offset, ConsoleIdentity identity, CancellationToken ct) =>
-            identity.UsersAsync(search, offset ?? 0, ct));
-        admin.MapPost("/users", (NewUser body, ConsoleIdentity identity, CancellationToken ct) =>
-            identity.CreateAsync(body, ct));
+        admin.MapGet("/mail", (HttpResponse response)=>AdminMail.View(response));
+        admin.MapPut("/mail", (MailSettings settings)=>AdminMail.Save(settings));
+        admin.MapPost("/mail/test", async (CancellationToken ct)=>{
+            try { await AdminMail.TestAsync(ct); return Results.NoContent(); }
+            catch(InvalidOperationException ex){ return Results.BadRequest(new {error=ex.Message}); }
+        });
+        mailAdmin.MapGet("/mailboxes", (string? search, int? offset, EnterpriseMail mail, HttpResponse response) => {
+            response.Headers.CacheControl="no-store";
+            return mail.List(search,offset);
+        });
+        admin.MapPost("/mailboxes/diagnose", (EnterpriseMail mail,CancellationToken ct) => mail.Diagnose(ct));
+        admin.MapPost("/mailboxes/sync", (EnterpriseMail mail,SignatureSync signatures,ClaimsPrincipal user) => {
+            if(!Guid.TryParse(user.FindFirstValue("sub"),out var actor))return Results.Forbid();
+            mail.Refresh();
+            signatures.Request(Guid.Empty,actor.ToString());
+            return Results.Accepted(value: new { queued = true });
+        });
+        admin.MapGet("/mailboxes/{id:guid}/signature",(Guid id,SignatureSync sync,ClaimsPrincipal user,
+            ConsoleIdentity identity,HttpResponse response,CancellationToken ct)=>sync.Edit(id,null,user,identity,response,ct));
+        admin.MapPut("/mailboxes/{id:guid}/signature",(Guid id,SignatureEdit body,SignatureSync sync,ClaimsPrincipal user,
+            ConsoleIdentity identity,HttpResponse response,CancellationToken ct)=>sync.Edit(id,body,user,identity,response,ct));
+        mailAdmin.MapPost("/mailboxes/{id:guid}", (Guid id, MailAction action, EnterpriseMail mail, ClaimsPrincipal user, CancellationToken ct) =>
+            !user.IsInRole("PlatformAdmin") && action.Action is not ("create" or "quota" or "freeze" or "restore")
+            ? Task.FromResult<IResult>(Results.Forbid()):mail.Change(id,action,user.FindFirstValue("sub"),ct));
+        admin.MapGet("/users", (string? search, int? offset, ConsoleIdentity identity, PermissionCenter center, ClaimsPrincipal user, CancellationToken ct) =>
+            identity.UsersAsync(search, offset ?? 0, center.UserProtection(user.IsInRole("SuperAdmin")), ct));
+        admin.MapPost("/users", (NewUser body, EnterpriseMail mail, ClaimsPrincipal user, ConsoleIdentity identity, HttpResponse response, CancellationToken ct) =>
+        {
+            response.Headers.CacheControl = "no-store";
+            return identity.CreateAsync(body, ct, mail, user.FindFirstValue("sub"));
+        });
+        admin.MapPost("/users/{id:guid}/mail-access", (Guid id, ReissueRequest body, ClaimsPrincipal user, ConsoleIdentity identity, CancellationToken ct) =>
+            identity.RepairMail(id,body,user.FindFirstValue("sub"),ct));
+        admin.MapPut("/users/{id:guid}/username", (Guid id, RenameUser body, ClaimsPrincipal user, ConsoleIdentity identity, CancellationToken ct) =>
+            identity.ManageAccountAsync(id, body.Username, body.NewUsername, false, user.FindFirstValue("sub"), ct));
+        admin.MapDelete("/users/{id:guid}", (Guid id, string username, ClaimsPrincipal user, ConsoleIdentity identity, CancellationToken ct) =>
+            identity.ManageAccountAsync(id, username, null, true, user.FindFirstValue("sub"), ct));
+        admin.MapPost("/users/{id:guid}/reissue", (Guid id, ReissueRequest body, ClaimsPrincipal user, ConsoleIdentity identity, HttpResponse response, CancellationToken ct) =>
+        {
+            response.Headers.CacheControl = "no-store";
+            return identity.ReissueAsync(id, body.Username, user.FindFirstValue("sub"), ct);
+        });
+        admin.MapDelete("/groups/{id:guid}", (Guid id, string name, ClaimsPrincipal user, ConsoleIdentity identity, CancellationToken ct) =>
+            identity.RemoveTeamAsync(id, name, user.FindFirstValue("sub"), ct));
         admin.MapPost("/groups", (NewTeam body, ClaimsPrincipal user, ConsoleIdentity identity, CancellationToken ct) =>
             identity.CreateTeamAsync(body, user.FindFirstValue("sub"), ct));
-        admin.MapPut("/users/{id:guid}/membership", (Guid id, Membership body, ClaimsPrincipal user, ConsoleIdentity identity, CancellationToken ct) =>
-            identity.SetAccessAsync(body.GroupId, id, null, body.Grant, user.FindFirstValue("sub"), ct));
-        admin.MapPut("/groups/{id:guid}/access", (Guid id, AppGrant body, ClaimsPrincipal user, ConsoleIdentity identity, CancellationToken ct) =>
-            identity.SetAccessAsync(id, null, body.App, body.Grant, user.FindFirstValue("sub"), ct));
-        admin.MapPut("/users/{id:guid}", (Guid id, UserChange body, ClaimsPrincipal user, ConsoleIdentity identity, CancellationToken ct) =>
-            identity.ChangeAsync(id, body, user.FindFirstValue("sub"), ct));
+        admin.MapPut("/users/{id:guid}/membership", async (Guid id, Membership body, ClaimsPrincipal user, ConsoleIdentity identity, EnterpriseMail mail, SignatureSync signatures, CancellationToken ct) => {
+            var result=await identity.SetAccessAsync(body.GroupId, id, null, body.Grant, user.FindFirstValue("sub"), ct);
+            if(result is IStatusCodeHttpResult { StatusCode:204 }) {
+                mail.Refresh(id);
+                signatures.Request(id,user.FindFirstValue("sub")!);
+            }
+            return result;
+        });
+        admin.MapPut("/groups/{id:guid}/access", async (Guid id, AppGrant body, ClaimsPrincipal user, ConsoleIdentity identity, EnterpriseMail mail, SignatureSync signatures, CancellationToken ct) => {
+            var result=await identity.SetAccessAsync(id, null, body.App, body.Grant, user.FindFirstValue("sub"), ct);
+            if(body.App=="stalwart" && result is IStatusCodeHttpResult { StatusCode:204 }) {
+                mail.Refresh();
+                signatures.Request(Guid.Empty,user.FindFirstValue("sub")!);
+            }
+            return result;
+        });
+        admin.MapPut("/users/{id:guid}", async (Guid id, UserChange body, ClaimsPrincipal user, ConsoleIdentity identity, EnterpriseMail mail, CancellationToken ct) => {
+            var result=await identity.ChangeAsync(id, body, user.FindFirstValue("sub"), ct);
+            if(body.Enabled.HasValue && result is IStatusCodeHttpResult { StatusCode:204 }) mail.Refresh(id);
+            return result;
+        });
     }
 
     internal sealed record ConsoleSettings(bool Enabled, bool RenewalEnabled, int LeadMinutes,

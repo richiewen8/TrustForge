@@ -39,7 +39,7 @@ v0.2.1 一体机统一从 `https://portal.trustforge.internal/` 登录。tf-port
 |---|---|---|
 | trustforge | trustforge-web | Auditor，可读平台清单、下载公开证书 |
 | nextcloud | tf-nextcloud | 网盘网页登录 |
-| stalwart | tf-stalwart | Mailnora 邮诺 WebUI，沿用邮箱本地权限 |
+| stalwart | tf-mailnora | Mailnora 邮诺 WebUI，沿用邮箱本地权限 |
 | technitium | tf-technitium | 原生 DNS 控制台，权限由本地映射组限制 |
 
 平台直接角色单独在「调整角色」管理。PlatformAdmin 可以管理用户、组与应用，CertificateOperator 可管理证书和服务器。两者均不会默认授予其他应用访问权。应用授权限制新登录，应用仍须按下文完成首次接入。撤销组权限后检查其他授权路径。紧急撤权还应停用账号并注销 Keycloak 和相关应用的会话，处理应用密码、API 密钥及已签发令牌。
@@ -113,14 +113,18 @@ sudo python3 /opt/trustforge/deploy/bare-metal/connect-dns-sso.py TF-DNS-Readers
 
 脚本使用本机的 DNS 管理凭据，在未配置 SSO 的实例上开启仅限映射组注册。已有配置时在原生界面核对 issuer、tf-technitium、独立密钥、openid profile email 和远程组 tf-dns-login 到 TF-DNS-Readers 的映射，禁止未映射用户注册。中文后台操作 DNS 继续使用服务令牌。
 
-## 5. Mailnora（邮诺）WebUI 10.0.0.15
+## 5. Mailnora 企业邮箱
 
-沿用已有客户端 tf-stalwart、组 tf-stalwart 和角色 tf-access-stalwart，避免迁移时丢失授权。Mailnora 物理机用 `systemctl is-active mailnora` 检查服务。
+新版 Mailnora 支持独立的门户登录和受限管理 API。使用「企业邮箱管理」时保留内置账号目录和现有本地管理员，按 [操作手册](OPERATIONS.md#企业邮箱管理) 接入。不要同时切换全局目录。工作台角色决定能否登录应用，平台管理关联记录决定哪些邮箱允许变更，Mailnora 在首次登录时按发行者和用户标识完成实际身份绑定。机器接口只报告是否绑定，无法替管理员判断存量邮箱的归属。
+
+### 旧版全局 OIDC 目录方案（仅供已有部署维护）
+
+沿用已有客户端 tf-mailnora、组 tf-stalwart 和角色 tf-access-stalwart，避免迁移时丢失授权。Mailnora 物理机用 `systemctl is-active mailnora` 检查服务。
 
 先确认 Mailnora 已配置可信 HTTPS 证书，再从浏览器验证 https://mail.trustforge.internal/admin。更换此前暴露的密码，测试恢复管理员流程，移除临时恢复凭据。保留独立管理会话并备份原 Application 和 Authentication 设置。切换默认目录可能影响全部邮箱及旧客户端，请在维护窗口执行。
 
-1. 在 Settings → Authentication → Directories 新增服务器级 Oidc 目录。issuerUrl 填 `https://id.trustforge.internal/realms/trustforge-dev`，acceptedAudiences 加 tf-stalwart，保留签名与受众检查。claimUsername 填 preferred_username，usernameDomain 填 trustforge.internal。不要同步管理组。关闭用户自行修改 Keycloak 用户名和公开注册，逐一核对账号对应关系。venti 对应 venti@trustforge.internal，具有同名邮箱的用户会获得该邮箱已有权限。
-2. 在现有 WebUI Application 中设置 oauthClientId 为 tf-stalwart。该客户端公开，使用 PKCE，精确回调为 `https://mail.trustforge.internal/admin/oauth/callback` 和 `https://mail.trustforge.internal/account/oauth/callback`。不填客户端密钥。离线前准备与服务器版本相符的 WebUI 包，使 mailnora 用户只读可访问，将 resourceUrl 指向本地文件，例如 `file:///opt/mailnora/webui.zip`，并验证可重新载入。
+1. 在 Settings → Authentication → Directories 新增服务器级 Oidc 目录。issuerUrl 填 `https://id.trustforge.internal/realms/trustforge-dev`，acceptedAudiences 加 tf-mailnora，保留签名与受众检查。claimUsername 填 preferred_username，usernameDomain 填 trustforge.internal。不要同步管理组。关闭用户自行修改 Keycloak 用户名和公开注册，逐一核对账号对应关系。venti 对应 venti@trustforge.internal，具有同名邮箱的用户会获得该邮箱已有权限。
+2. 在现有 WebUI Application 中设置 oauthClientId 为 tf-mailnora。该客户端公开，使用 PKCE，精确回调为 `https://mail.trustforge.internal/admin/oauth/callback` 和 `https://mail.trustforge.internal/account/oauth/callback`。不填客户端密钥。离线前准备与服务器版本相符的 WebUI 包，使 mailnora 用户只读可访问，将 resourceUrl 指向本地文件，例如 `file:///opt/mailnora/webui.zip`，并验证可重新载入。
 3. 确认有已获授权且对应管理员邮箱的 Keycloak 账号，保存 Authentication 的 directoryId 为新目录，重载设置。只在需要全局切换时使用该方式。若要混用内置和外部目录，先核对版本和分域许可、内置客户端对应配置。无法登录时从本机恢复模式还原原目录及 Application。
 4. 通过 /account 测试普通用户，/admin 测试管理员。首次登录前未预置的邮箱可能还不能收信。浏览器会话不会自动登录 SMTP/IMAP 客户端，按客户端支持情况单独验证 OAuth 或应用专用凭据。
 

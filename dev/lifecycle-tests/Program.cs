@@ -6,6 +6,18 @@ using TrustForge.Core.CertificateJobs;
 using TrustForge.Core.ManagedServices;
 using TrustForge.Persistence;
 
+if(args.Contains("--signature-fixture")){await new SignatureChecks().Worker();return;}
+PermissionChecks.Verify();
+if(EnrollmentChecks.ServicePath("MAIL.corp.test","/status.php")!="/api/sso" ||
+   EnrollmentChecks.ServicePath("office.corp.test","/")!="/healthcheck" ||
+   EnrollmentChecks.ServicePath("nextcloud.corp.test","/")!="/status.php")throw new Exception("service probe");
+MailDelegationChecks.Verify();
+await new SignatureChecks().Verify();
+await new EnterpriseMailChecks().Verify();
+await new IdentityChecks().Verify();
+await new MailDnsChecks().Verify();
+if(args.Contains("--identity-only"))return;
+
 var cfg="Host=127.0.0.1;Port=55439;Database=tflifetest;Username=postgres;SSL Mode=Disable";
 
 var builder=WebApplication.CreateBuilder(args);
@@ -57,8 +69,16 @@ fake.Ip="192.168.77.14";
 await Run("realign",200);
 if(fake.Ip!="192.168.77.12")throw new Exception("realign");
 await Run("detach",200);
+if((await legacy.FindDomainAsync("office.corp.test",ct)).Single().Id!=id)throw new Exception("archive must reserve domain");
 await Run("retire",200);
 await Run("restore",409);
+if((await legacy.FindDomainAsync("office.corp.test",ct)).Length!=0)throw new Exception("retired domain");
+var replacement=svc with {Id=Guid.NewGuid(),Name="Office replacement"};
+if(!await services.TryAddAsync(replacement) || (await legacy.FindDomainAsync("office.corp.test",ct)).Single().Id!=replacement.Id)
+    throw new Exception("replacement lookup");
+var snapshots=await store.Scan(ct);
+if(ServiceLifecycleManager.Inspect(snapshots.Single(x=>x.Service.Id==replacement.Id),snapshots,[])!="missing")
+    throw new Exception("retired service should not block replacement");
 if((await store.Events(ct)).Length!=7)throw new Exception("history");
 var addr=ServerEnrollment.LocalAddresses().First();
 fake.Core=new[]{"api","portal","ca","id","dns"}.ToDictionary(x=>x+".corp.test",_=>"10.0.0.11");

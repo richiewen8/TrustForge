@@ -130,9 +130,29 @@ builder.Services.AddAuthorization(options =>
 });
 
 builder.Services.AddConsoleServices();
+builder.Services.AddSingleton<PermissionCenter>();
 WebApplication app = builder.Build();
 app.UseRateLimiter();
 app.UseAuthentication();
+app.Use(async (context,next)=>{
+    if(context.User.Identity?.IsAuthenticated==true && context.GetEndpoint()?.Metadata.GetMetadata<Microsoft.AspNetCore.Authorization.IAllowAnonymous>()==null){
+        try{
+            using var scope=context.RequestServices.CreateScope();
+            await scope.ServiceProvider.GetRequiredService<PermissionCenter>().Enrich(context,scope.ServiceProvider.GetRequiredService<ConsoleIdentity>());
+        }catch(UnauthorizedAccessException){context.Response.StatusCode=403;return;}
+        catch(Exception) when(!context.RequestAborted.IsCancellationRequested){context.Response.StatusCode=503;return;}
+    }
+    if(context.Request.Path.StartsWithSegments("/api/v1/admin") && !HttpMethods.IsGet(context.Request.Method)){
+        var route=(context.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText;
+        var status=500;
+        try{await next();status=context.Response.StatusCode;}
+        finally{
+            app.Logger.LogInformation("Admin operation {Method} {Route} actor={Actor} target={Target} status={Status}",
+                context.Request.Method,route,context.User.FindFirst("sub")?.Value,context.Request.RouteValues["id"],
+                status);
+        }
+    }else await next();
+});
 app.UseAuthorization();
 
 app.MapGet("/health/live", () => Results.Ok(new { status = "live" })).AllowAnonymous();

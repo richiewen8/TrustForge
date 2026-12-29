@@ -185,7 +185,9 @@ get_oidc_token() {
     [[ -r $oidc_cred ]] || tf_die "OIDC credentials file $oidc_cred not found; obtain a token from your OIDC provider or run setup-oidc.sh"
     local auth_url dev_user dev_pass token_endpoint
     auth_url=$(tf_env_get "$ENV_FILE" "Authentication__Authority")
-    dev_user=$(tf_env_get "$oidc_cred" "TF_OIDC_DEV_USERNAME")
+    # The bundled realm accepts the original email even after an operator rename.
+    dev_user=$(tf_env_get "$oidc_cred" "TF_OIDC_DEV_EMAIL" || true)
+    if [[ -z $dev_user ]]; then dev_user=$(tf_env_get "$oidc_cred" "TF_OIDC_DEV_USERNAME"); fi
     dev_pass=$(tf_env_get "$oidc_cred" "TF_OIDC_DEV_PASSWORD")
 
     tf_wait_for "OIDC discovery at $auth_url" 30 curl -fsS --max-time 5 "${auth_url}/.well-known/openid-configuration" ||

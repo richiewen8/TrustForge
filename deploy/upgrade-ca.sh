@@ -10,6 +10,7 @@ systemctl is-active --quiet step-ca
 test -s /etc/trustforge/secrets/ssh-local.json
 test -x /usr/local/sbin/trustforge-certctl
 nginx -t
+python3 -I deploy/bare-metal/bootstrap-super.py --check
 if [[ ! -s /etc/trustforge/secrets/identity-clients.json ]]; then
     api=$(awk '$1=="server_name"{sub(/;$/,"",$2); print $2; exit}' /etc/nginx/sites-enabled/trustforge-api.conf)
     python3 -B deploy/bare-metal/setup-identity.py --api-domain "$api"
@@ -18,12 +19,15 @@ else
     for app in technitium nextcloud stalwart; do
         python3 -B deploy/bare-metal/setup-identity.py --repair-login "$app"
     done
+    if [[ -f /etc/trustforge/mailnora.json ]]; then
+        python3 -B deploy/bare-metal/setup-identity.py --repair-mail
+    fi
 fi
 bash deploy/bare-metal/setup-dr.sh
 install -m 0644 docs/VMWARE-RECOVERY.md /opt/trustforge/docs/
 bash deploy/upgrade-health.sh
 dest=/opt/trustforge/deploy/bare-metal
-install -m 0755 deploy/bare-metal/{setup-nginx-tls.sh,ca-portal.py,enable-ca-http.sh,connect-dns-sso.py,common.sh,setup-oidc.sh,trustforge-identity.py} "$dest/"
+install -m 0755 deploy/bare-metal/{configure-mailnora.sh,bootstrap-super.py,setup-identity.py,setup-nginx-tls.sh,ca-portal.py,enable-ca-http.sh,connect-dns-sso.py,common.sh,setup-oidc.sh,trustforge-identity.py} "$dest/"
 install -m 0644 docs/OPERATIONS.md docs/IDENTITY.md /opt/trustforge/docs/
 cp -R deploy/bare-metal/portal "$dest/"
 bash "$dest/setup-nginx-tls.sh" --portal-only --applications
@@ -42,4 +46,6 @@ meta.update(release=pathlib.Path("/opt/trustforge/app/current").resolve().name,
             packageLibrarySha=manifest["libraryGitSha"])
 state.write_text(json.dumps(meta, indent=2)+"\n")
 PY
+python3 -I deploy/bare-metal/bootstrap-super.py
+python3 -I deploy/bare-metal/setup-identity.py --mail-client tf-mailnora
 echo 'CA、统一应用门户及高级 DNS 登录跳转已验证，请登录后台打开「CA 管理中心」。'

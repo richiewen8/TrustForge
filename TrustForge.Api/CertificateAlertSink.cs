@@ -12,6 +12,11 @@ public sealed class CertificateAlertSink(
 {
     public async Task DeliverAsync(CertificateAlert alert, CancellationToken cancellationToken = default)
     {
+        await Task.WhenAll(AdminMail.Notify(alert,cancellationToken),DeliverOriginal(alert,cancellationToken));
+    }
+
+    private async Task DeliverOriginal(CertificateAlert alert, CancellationToken cancellationToken)
+    {
         string? webhookUrl = options.Value.WebhookUrl;
         if (string.IsNullOrWhiteSpace(webhookUrl))
         {

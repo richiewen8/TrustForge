@@ -58,7 +58,14 @@ internal sealed class EnrollmentChecks(IManagedServiceStore services, ISecretRes
         }
     }
 
-    internal static bool ValidPath(string path) => path is "/" or "/healthcheck" or "/status.php" or "/health/ready";
+    internal static bool ValidPath(string path) => path is "/" or "/healthcheck" or "/status.php" or "/health/ready" or "/api/sso";
+    internal static string ServicePath(string domain,string selected) =>
+        domain.Split('.')[0].ToLowerInvariant() switch {
+            "mail" or "mailnora" => "/api/sso",
+            "nextcloud" => "/status.php",
+            "office" or "nextcloud-office" => "/healthcheck",
+            _ => selected
+        };
 
     private bool Eligible(ManagedService? service) =>
         service is { Enabled: true, Sans.Count: 1 } && ServerEnrollment.PrivateIp(service.Host)
@@ -88,6 +95,8 @@ internal sealed class EnrollmentChecks(IManagedServiceStore services, ISecretRes
         if (peer == null && pair.Dns is not null && ServerEnrollment.LocalAddresses().Contains(pair.Dns))
             localIp = pair.Dns;
         if (localIp == null) throw new InvalidOperationException("未检测到主机 IP");
+        pair=pair with {Path=ServicePath(source!.Sans[0],pair.Path),
+            PeerPath=peer==null?"/health/ready":ServicePath(peer.Sans[0],pair.PeerPath)};
         var forward = ProbeAsync(source, peer?.Sans[0] ?? localHost, localIp, pair.PeerPath, pin, ct);
         var reverse = ProbeAsync(peer, source!.Sans[0], source.Host, pair.Path, pin, ct);
         await Task.WhenAll(forward, reverse);

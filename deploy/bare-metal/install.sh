@@ -345,7 +345,7 @@ check_package_tree() {
         deploy/bare-metal/trustforge.env.example
         deploy/bare-metal/common.sh deploy/bare-metal/setup-step-ca.sh
         deploy/bare-metal/setup-oidc.sh deploy/bare-metal/setup-acme-dns.sh
-        deploy/bare-metal/install-target-helper.sh deploy/bare-metal/setup-nginx-tls.sh
+        deploy/bare-metal/install-target-helper.sh deploy/bare-metal/setup-nginx-tls.sh deploy/bare-metal/configure-mailnora.sh
         deploy/bare-metal/keycloak/trustforge-dev-realm.json
         deploy/bare-metal/connect-dns-sso.py deploy/bare-metal/portal/setup.py deploy/bare-metal/portal/index.html
         deploy/bare-metal/setup-dr.sh deploy/bare-metal/trustforge-dr.py docs/VMWARE-RECOVERY.md
@@ -1012,11 +1012,12 @@ create_directories() {
     local path
     install -d -m 0755 -o root -g root "$APP_ROOT" "$APP_ROOT/app" "$CONF_ROOT"
     # certctl validates every ancestor of state/*.json on subsequent activations.
-    for path in "$DATA_ROOT" "$ARTIFACT_DIR" "$DATA_ROOT/enrollment"; do
+    for path in "$DATA_ROOT" "$ARTIFACT_DIR" "$DATA_ROOT/enrollment" "$DATA_ROOT/mailboxes"; do
         [[ ! -L $path ]] || die "Unexpected symbolic link: $path"
     done
     install -d -m 0750 -o root -g "$SERVICE_USER" "$DATA_ROOT"
     install -d -m 0700 -o "$SERVICE_USER" -g "$SERVICE_USER" "$DATA_ROOT/enrollment"
+    install -d -m 0700 -o "$SERVICE_USER" -g "$SERVICE_USER" "$DATA_ROOT/mailboxes"
     install -d -m 0750 -o "$SERVICE_USER" -g "$SERVICE_USER" \
         "$DNS_CONFIG_DIR" "$ARTIFACT_DIR" "$DNS_LOG_DIR"
     # root:$SERVICE_USER 0750, files inside 0640: the service may read its secrets and never write
@@ -1288,7 +1289,7 @@ stage_support_files() {
 
     local f
     for f in install.sh common.sh setup-dr.sh trustforge-dr.py trustforge-identity.py setup-step-ca.sh setup-oidc.sh setup-acme-dns.sh \
-             install-target-helper.sh setup-nginx-tls.sh ca-portal.py enable-ca-http.sh enroll-server.py https-check.py setup-identity.py connect-dns-sso.py stalwart-tls.sh recover-login-tls.sh redirect-console.sh; do
+             configure-mailnora.sh install-target-helper.sh setup-nginx-tls.sh ca-portal.py enable-ca-http.sh enroll-server.py https-check.py setup-identity.py bootstrap-super.py connect-dns-sso.py stalwart-tls.sh recover-login-tls.sh redirect-console.sh; do
         if [[ -f $DEPLOY_DIR/$f ]]; then
             install -m 0755 -o root -g root "$DEPLOY_DIR/$f" "$APP_ROOT/deploy/bare-metal/$f"
         fi
@@ -1370,7 +1371,7 @@ run_post_install_stack() {
     fi
 
     if [[ $WITH_LOCAL_OIDC -eq 1 ]]; then
-        bash "$APP_ROOT/deploy/bare-metal/setup-oidc.sh" \
+        TF_INSTALL_ONLY_USER="$WITH_SELF_TLS" bash "$APP_ROOT/deploy/bare-metal/setup-oidc.sh" \
             --domain "$OIDC_DOMAIN" \
             --issuer-url "$OIDC_AUTHORITY" \
             --audience "$OIDC_AUDIENCE" \
@@ -1411,6 +1412,9 @@ finish_https_setup() {
     else
         switch_host_resolver_to_local
     fi
+    if (( WITH_LOCAL_OIDC && WITH_SELF_TLS )); then
+        python3 -I "$APP_ROOT/deploy/bare-metal/bootstrap-super.py"
+    fi
 }
 
 resume_oidc() {
@@ -1440,7 +1444,7 @@ resume_oidc() {
     [[ ! -e /etc/nginx/sites-available/trustforge-api.conf && ! -e /etc/nginx/sites-available/trustforge-oidc.conf ]] ||
         die "HTTPS setup has already started; refusing to register services twice."
     local scripts=$APP_ROOT/deploy/bare-metal helper
-    for helper in common.sh setup-oidc.sh setup-identity.py trustforge-identity.py setup-nginx-tls.sh ca-portal.py enable-ca-http.sh connect-dns-sso.py; do
+    for helper in common.sh setup-oidc.sh setup-identity.py bootstrap-super.py trustforge-identity.py setup-nginx-tls.sh ca-portal.py enable-ca-http.sh connect-dns-sso.py; do
         [[ -s $SCRIPT_DIR/$helper ]] || die "missing $helper beside install.sh"
     done
     systemctl is-active --quiet step-ca.service || die "step-ca is not running."
@@ -1458,7 +1462,7 @@ resume_oidc() {
     wait_for "Keycloak realm" 90 curl -fsS --max-time 5 "http://127.0.0.1:8280$discovery" ||
         die "Keycloak did not start; inspect journalctl -u keycloak -n 60 --no-pager"
     ok "Keycloak realm ready"
-    for helper in common.sh setup-oidc.sh setup-identity.py trustforge-identity.py setup-nginx-tls.sh ca-portal.py enable-ca-http.sh connect-dns-sso.py; do
+    for helper in common.sh setup-oidc.sh setup-identity.py bootstrap-super.py trustforge-identity.py setup-nginx-tls.sh ca-portal.py enable-ca-http.sh connect-dns-sso.py; do
         if [[ ! $SCRIPT_DIR/$helper -ef $scripts/$helper ]]; then
             install -m 0755 -o root -g root "$SCRIPT_DIR/$helper" "$scripts/$helper"
         fi

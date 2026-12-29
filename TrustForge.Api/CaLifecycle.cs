@@ -87,6 +87,24 @@ internal static class CaLifecycle
     static string Proposal(JsonElement state) => state.GetProperty("phase").GetString()+"-"+
         (state.TryGetProperty("digest",out var d)?d.GetString():"");
 
+    internal static bool HasEnrollment(string subject)
+    {
+        lock(Gate)
+        {
+            var data=Load();
+            return data.Devices.Any(d=>d.Subject==subject) ||
+                data.Waiting.Any(d=>d.Subject==subject && Now-d.At<86400) ||
+                data.Invitations.Any(i=>i.Until>Now && (i.Subject==subject || i.Subject=="pair:"+subject));
+        }
+    }
+
+    internal static HashSet<string> ApprovedSubjects()
+    {
+        lock(Gate)
+            return Load().Devices.Select(d=>d.Subject).Where(s=>!string.IsNullOrEmpty(s))
+                .ToHashSet(StringComparer.Ordinal);
+    }
+
     internal static IResult Status()
     {
         lock(Gate)

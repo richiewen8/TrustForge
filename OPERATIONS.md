@@ -1,5 +1,28 @@
 # TrustForge operations manual
 
+**v0.4.0 全新安装** 请先看[两台服务器部署手册](docs/FRESH-040.md)。下文旧版示例中的预置账号不适用于本次全新安装。
+
+## v0.3.5 统一权限增强包
+
+已应用增强包时，账号授权、入职后的忘记密码处理及回滚以[统一权限操作手册](docs/UNIFIED-PERMISSIONS.md)为准。原有的直接分配角色入口已改为申请复核。
+
+## v0.3.5 首次接入补丁（另行安装）
+
+- 补丁包只适用于已安装 0.3.5 的一体机。先备份 Keycloak 和 TrustForge，在解压目录运行 `sudo bash install.sh`。管理平台及 DNS 短暂重启。补丁保留旧应用和安装模板，Keycloak 的变更需用单独的备份回退。等待 CA 任务刷新后重新复制通知和下载文件，旧安装包不会自动变更。
+- 「统一身份管理」新增用户时生成 24 位随机临时密码。创建成功后点击「复制完整入职通知」，一次复制账号、临时密码和安装配对说明，通过可信的加密私聊交付给本人。密码默认遮挡，关闭弹窗后无法再次查看。如提示安装包未就绪，只能复制账号和密码，需另行补发安装说明。首次在工作台登录按要求改密。已有账号不变，如需重置，在 Keycloak 的 trustforge-dev → Users → 对应账号 → Credentials 设置临时密码并保持 Temporary 开启。无需删除重建。
+- 点击工作台顶部左侧的侧栏按钮，可在完整菜单和图标栏之间切换。悬停图标查看名称，浏览器记住本机选择。窄屏使用抽屉菜单，选择功能后自动收起。
+- 在统一工作台右上角选择 English 或简体中文。语言切换覆盖导航、角色、管理页面说明、表格、状态、操作和弹窗，不改动用户名、业务名称、域名、原始审计数据或后端返回的诊断信息。
+- 页面滚动时，顶部工具栏和标签栏保持可见。标签较多时可横向滚动。点击左侧菜单可打开页面标签，重复点击会切换到已有标签。工作台固定，其他标签可用 × 关闭。关闭当前标签后优先切到右侧，右侧为空则切到左侧。切换时重新读取数据，刷新保留同一浏览器标签页内的页面列表。退出后清空。点击分组标题可独立收起或展开，浏览器记住折叠状态。整栏收起时显示全部有权限的图标。
+- 企业邮件通知（Linux 一体机）。平台管理员进入「告警中心 → 邮件通知设置」，填写证书匹配的内网 SMTP 域名、465 TLS 或 587/25 STARTTLS、专用发信账号、应用密码、发件邮箱及最多 20 个管理员邮箱（英文逗号分隔）。受控免认证中继可留空账号和密码。要求系统信任邮件服务器证书，禁止明文降级。先关闭自动发送并保存，再点「发送测试邮件」核对收件范围，收到后再选择范围并开启。变更主机、端口或账号需重新输入密码。配置与本机保护密钥保存在 /var/lib/trustforge/notifications，限制目录权限并加密备份，勿对外共享。
+- 证书任务处理器运行时，警告及严重事件覆盖证书到期提醒、任务失败、部署回滚、回滚失败、吊销及吊销失败。选择仅严重时普通警告不会发送。邮件包含事件、时间和服务及告警 ID，不包含原始错误、凭据或私钥。CA 与设备巡检、入职通知暂不自动发送。既有 Webhook 与 SMTP 共用投递任务，任一通道失败按原策略重试（默认最多 5 次），可能重复收到同 ID 的邮件。投递状态为任务整体状态，SMTP 接收不保证最终进入收件箱。
+- Mailnora 收信示例。若邮箱为 user@trustforge.internal，在「DNS 管理」选 trustforge.internal 区域，先给 mail 添加 A 或 AAAA 记录，指向邮件服务器当前实际地址。再添加主机记录 @、类型 MX、优先级 10、记录值 mail.trustforge.internal、TTL 3600。记录值可带末尾的点，不含 IP、协议、端口或优先级。若有实际备用邮件服务器，可在同一主机记录再添加优先级 20 的 MX，数字较小者优先。编辑和删除按原服务器名和优先级定位。已有 Null MX（.）在此界面只读。用 Resolve-DnsName trustforge.internal -Type MX -Server 192.168.77.11 检查内网解析。
+- 初始账号改名。用另一名平台管理员登录「统一身份管理」，在目标行选择「改登录名」。新名为 3–64 位小写英文、数字、点、下划线或短横线，以字母或数字开头。不得与现有账号重复。保持原 ID、密码、邮箱、角色和设备绑定。先核对依赖用户名的应用、脚本和邮箱，改名后退出旧会话验证新登录名，历史日志保留原名。不可通过删除重建来改名。
+- 默认一体机在升级时将 Keycloak 用户资料的 username 编辑权限限制为管理员并开启登录名编辑。已开放自助注册、以邮箱作用户名或已开启编辑的自定义域沿用原策略，请另行核对。内置 TLS 配置脚本优先使用原始邮箱登录，需保留邮箱登录和有效的部署凭据。旧升级包会覆盖脚本，请勿重跑。
+- 离职时先交接文件、邮件和应用数据，停用账号并结束会话，再移除平台角色和用户组、注销终端、处理待审批设备并等待有效配对码失效。确认无需恢复后，另一名平台管理员可点「删除」并输入完整用户名永久删除。仅删除 Keycloak 身份，不清除独立业务应用的数据、终端根证书或历史审计。避免同时修改该账号，不要将旧登录名分配给其他人。
+- 用户组行点「移除」需确认。系统组、非托管组、默认组、有子组、成员或角色映射的组不能移除。先调整成员和授权，再移除不用的自建组。操作期间不要同时从外部修改同一组。
+- 个人中心读取资料和登录设备只需 account-console 令牌中有 account 受众及本人只读 view-profile。补丁不会添加平台管理角色或修改其他应用的令牌。单独修复时使用补丁中的 `sudo python3 -I portal/setup.py --repair-account`。退出旧会话后重新登录，检查 supportedLocales、userProfileMetadata 和 sessions。Keycloak 会话设备与终端审批列表分别记录。
+- 验收时用未导入企业根的 Windows 办公电脑。先从 IT 获取当前根指纹和安装包 SHA-256，安装后确认本机根库中证书的 DER SHA-256 等于服务器 status 的 current，工作台和身份服务 HTTPS 均受信任。配对窗口显示网络检查进度，浏览器需自行打开。审批前核实申请人和设备编号，审批后查看终端回报。若旧版已经安装根和本机凭据却未出现配对框，可在工作台以本人登录后下载个人安装包并运行，核对身份后审批。不要分发个人包。
+
 ## v0.3.5 员工首次接入中心
 
 ### 管理员准备
@@ -7,7 +30,7 @@
 1. 新装使用一键安装流程。已部署主机按「现有服务器离线升级」执行 `sudo bash deploy/upgrade-ca.sh`。保留已有设备身份、个人安装包入口和审批记录，历史无账号的设备显示「—」，不自动认领。旧版个人安装包见下方「Windows 员工自助安装」。
 2. 查看 `sudo trustforge-ca status`。没有 pin 时按下文完成首次离线签名公钥固定，已有 pin 不重新初始化。CA 定时任务每分钟核对当前根、公钥、工作台域名及本机 IPv4，生成企业共用的 Windows x64 文件。确认 onboarding.address、portal 和 sha256。若缺失，检查 alerts、`getent ahostsv4 portal.trustforge.internal`、`ip -4 addr`、`sudo journalctl -u trustforge-ca -n 30`。工作台应解析到唯一的本机业务 IPv4。定制域名按实际值替换。
 3. 仅向企业内网和 VPN 开放入口。验证 `curl -fsS http://192.168.77.11/TrustForge-Setup.exe | sha256sum` 与管理端一致。IP 是示例，HTTP 只用于引导和下载，不收密码。更新、地址迁移或根切换后重新生成通知，丢弃旧副本。GitHub 上的 MSI 和包内 EndpointSetup.exe 模板不能直接代替企业通用包。
-4. 「统一身份管理」为 xiaoming 分配所需应用组，点该行「入职通知」→「复制通知」。按工作台语言生成中英文文案。管理员用已有的可信通讯渠道私发给员工，初始密码另行交付。点击生成不会自动发邮件、推送或写入员工收件箱。首次接入前不要依赖新开通的内网邮箱。没有可信分发渠道时由 IT 现场核验并安装。
+4. 「统一身份管理」新增 xiaoming 后，在成功弹窗点「复制完整入职通知」，按工作台语言生成中文或英文通知。核对收件人，通过可信加密渠道私发给本人，随后清理剪贴板。按需为 xiaoming 分配应用组。补发时点用户行「入职通知」。如果员工已有密码，点「仅复制接入说明」。如果遗失初始密码，先核验员工身份和账号，勾选确认后点「重发临时密码并生成完整通知」，再点「复制完整入职通知」。旧密码立即失效，请勿使用旧通知。系统不保存可回看的明文密码。只有平台管理员可为其他已启用、仍被要求改密且没有已批准绑定设备的本地员工重发。已改密员工请走常规密码恢复流程。首次改密要求已解除且至少一台绑定设备通过审批后，刷新用户列表会隐藏该用户的「入职通知」，账号和权限操作仍保留。待审批设备不计入。点击生成不会自动发邮件、推送或写入员工收件箱。首次接入前不要依赖新开通的内网邮箱。没有可信分发渠道时由 IT 现场核验并安装。
 5. 「终端管理中心」→「待确认的办公电脑」核对申请人、计算机名和设备编号，独立联系员工确认后批准。申请 24 小时有效，拒绝后需重新配对。批准后查看设备行的账号、网络回报和证书状态。设备审批控制终端服务，不替代应用授权。离职或转交时另行注销设备，停用账号不会自动撤销本机根信任。
 
 ### 员工操作与验收
@@ -43,6 +66,12 @@
 归档停止新签发、自动续期和重试、到期提醒及批量证书巡检。已有告警和历史记录保留。远端应用进程、证书文件、SSH 凭据和单点登录授权不会被清除。有效证书仍可在证书管理查看。需永久退役时，先归档、核对并删除剩余解析，在证书管理单独确认吊销，等待吊销完成或证书过期，再在「归档与退役」确认永久退役。吊销和永久退役不可撤销。
 
 恢复时先启动原主机并确认主机指纹与部署助手仍有效。选择「恢复服务」，核验原地址后补建缺失记录，恢复原续期策略。恢复后检查证书有效期，已吊销证书不能恢复，需重新申请。最近 50 条成功操作显示在服务器管理中。失败详情可查 journalctl -u trustforge。DNS 和数据库跨系统变更失败时会尝试反向补偿，如有超时、并发变更或回滚警告，重新扫描并核对实际解析。
+
+### 原域名重新签发与历史证书
+
+证书管理默认隐藏永久退役的服务，点击「显示已退役服务」可查历史。吊销证书不会删除服务。仅归档的服务仍占用域名。永久退役后保留签发、吊销和审计记录，一键接入和关联扫描不再把已退役的同域名服务算作冲突。仍有多条未退役登记时需人工核对。不要删除正在使用的 mail 解析或吊销新服务的证书来清理历史。
+
+原 Nextcloud 主机继续使用时，先确认 SSH 地址、主机指纹和部署助手。若已归档，进入「服务器管理 → 归档与退役 → 恢复服务」，核对 DNS 后检查连接。若服务已启用，直接从「证书管理 → 重新申请」签发新证书。检查签发任务、证书健康和 HTTPS 域名。Nextcloud 与 Office 分别核对。已永久退役或全新域名可在「服务器管理 → 一键接入」登记受支持的 Apache 或 Nginx 服务器。并存的旧登记、共享证书、不同机器和不匹配的解析需先核实。
 
 ### 业务服务器 IP 变更
 
@@ -485,7 +514,7 @@ done
 
 ### 入口与权限
 
-日常在「TrustForge → DNS 管理」创建区域、维护 A、AAAA、CNAME 和 TXT 记录。平台用独立服务令牌访问内置 Technitium。无需给普通用户开通原生控制台，也不需要单独部署第二台 DNS 服务器。
+日常在「TrustForge → DNS 管理」创建区域、维护 A、AAAA、CNAME、MX 和 TXT 记录。平台用独立服务令牌访问内置 Technitium。无需给普通用户开通原生控制台，也不需要单独部署第二台 DNS 服务器。
 
 高级控制台供指定运维人员查看原生记录、诊断及检查服务器设置。按需授权，能看到哪些功能由 Technitium 本地权限决定。新安装和离线升级均为主域名自动配置 dns 子域名、Nginx HTTPS、nginx-dns 托管服务和 tf-technitium 单点登录。默认申请 90 天证书并提前 30 天续期。DNS 解析仍用 53，原生管理端口 5380 保持仅回环监听。
 
@@ -516,7 +545,7 @@ sudo python3 /opt/trustforge/deploy/bare-metal/setup-identity.py --repair-login 
 1. 平台管理员打开「统一身份管理」，查找 venti，点击「调整组 → 加入 technitium」。无需给用户 PlatformAdmin。若使用自建组，确认该组已授权 Technitium DNS。默认将 Keycloak 的 tf-dns-login 映射至本地 TF-DNS-Readers，给主区域查看权限，不给写入、删除和管理员角色。原来已有的用户或其他组权限仍需独立审计。
 2. 使用无痕窗口打开门户，登录 venti，点击「刷新权限 → 高级 DNS 控制台」。确认无需再输入本地 DNS 密码，能看到主区域，不能修改记录。未授权账号应看不到入口，直接通过 SSO 也应被拒绝。若只需要中文后台，可不加入该组。
 3. 在「证书健康检查」核对 nginx-dns。HTTP 403 先查管理网段；跳转失败检查内网时钟、DNS、根 CA、tf-technitium 回调和密钥。升级前备份 /etc/trustforge、/etc/nginx、Keycloak 与 PostgreSQL，避免同时编辑 DNS 权限。单点登录首次启用时 Technitium 会重载管理服务。
-4. Mailnora 邮诺沿用原 tf-stalwart 客户端、权限和 /account/ 地址。保留既有授权不代表已配置邮箱服务端 OIDC，详见 IDENTITY.md。
+4. Mailnora 邮诺使用 tf-mailnora 客户端、权限和 /account/ 地址。企业邮箱管理与单点登录的配置见[企业邮箱管理](#企业邮箱管理)。
 
 ```bash
 getent ahostsv4 dns.trustforge.internal
@@ -546,7 +575,7 @@ sudo nginx -t
 1. 新设备先按下方 HTTP 流程建立信任。打开门户，界面首次跟随浏览器语言，右上角可切换简体中文或 English。点击「统一登录」，使用 trustforge-dev 用户，例如 venti。不要使用 master 管理员登录应用。
 2. 个人中心展示用户名、邮箱。账户资料和登录设备由本地 Keycloak 账户中心提供，修改密码使用 Keycloak 的 UPDATE_PASSWORD 流程。退出时完成身份服务的确认。共享电脑还需逐个退出有独立会话的应用。
 3. 管理员在「统一身份管理」中为用户组分配应用，再将用户加入组。用户点击「刷新权限」重新获取授权。应用侧仍需按 IDENTITY.md 完成接入，并校验每次访问。撤权后及时结束已有应用会话。
-4. 所有登录用户可见证书中心。有 PlatformAdmin、CertificateOperator 或 Auditor 的用户可在原页面进入运维模块。tf-access-nextcloud、tf-access-stalwart、tf-access-technitium 分别显示 Nextcloud、Mailnora 邮诺（`https://mail.trustforge.internal/account/`）、Technitium DNS。Mailnora 沿用 tf-stalwart 客户端和用户组。高级 DNS 入口由一体化安装器自动配置。一体机不安装外部业务服务。无应用权限时不会展示对应卡片。
+4. 所有登录用户可见证书中心。有 PlatformAdmin、CertificateOperator 或 Auditor 的用户可在原页面进入运维模块。tf-access-nextcloud、tf-access-stalwart、tf-access-technitium 分别显示 Nextcloud、Mailnora 邮诺（`https://mail.trustforge.internal/account/`）、Technitium DNS。Mailnora 沿用 tf-mailnora 客户端和原用户组 tf-stalwart。高级 DNS 入口由一体化安装器自动配置。一体机不安装外部业务服务。无应用权限时不会展示对应卡片。
 
 **English quick start** — Verify the DER root certificate against a SHA-256 fingerprint from your administrator using a separate trusted channel. Open the portal, choose English and sign in with your organization account. My applications shows your assigned services. Select Refresh access after a group change. My account links to profile settings, password change and device activity. Sign out of individual applications on shared devices.
 
@@ -1386,3 +1415,147 @@ openssl s_client -connect 10.0.0.13:443 -servername nextcloud.trustforge.interna
 ```
 
 预期 installed 为 true、maintenance 和 needsDbUpgrade 为 false。后台核对服务和自动续期已启用，提前量小于实际证书寿命。首次自动续期后核实任务成功、序列号变化、到期时间延长及应用仍可访问。故障回退前先停用该服务并等待运行中任务结束，按操作手册第 8.2 节核对旧证书条件。
+
+## 企业邮箱管理
+
+仅平台管理员可见。管理主机与邮件主机可以分开部署。以下示例中 TrustForge 是 `192.168.77.11`，Mailnora 是 `192.168.77.15`。管理端从工作台配置读取企业域，使用 `https://mail.<企业域>/api/mailboxes`。管理服务凭据与 SMTP 告警、员工密码、SSH 证书部署凭据相互独立。
+
+### 新装和升级
+
+1. 新装使用一键安装包，已有一体机备份数据库、环境文件和邮件数据后使用 `sudo bash deploy/upgrade-ca.sh`。两者都包含邮箱模块。未配置接入时不会扫描或修改邮箱。单独的 v0.3.5 管理后台补丁运行 `sudo bash upgrade-mail-console.sh`，内含下述接入向导，不必重复执行。
+2. 在邮件主机保留本地管理会话，确认 Mailnora 版本提供受限的 POST /api/mailboxes，启用内置目录、共享存储及门户登录。确认允许的主邮箱域、默认容量和首次登录绑定策略。仅看到 /api/sso 有返回值无法确认管理接口可用。旧版请先按 Mailnora 升级说明更新，勿用邮箱管理员密码代替服务令牌。
+3. 在主服务器核对 DNS、HTTPS 信任链及发行者。托管身份客户端使用 tf-mailnora，需有应用授权门禁、S256、email 和布尔 email_verified。完整安装或升级后首次接入运行以下命令。
+
+```bash
+cd /opt/trustforge/deploy/bare-metal
+sudo python3 -I setup-identity.py --repair-mail
+sudo bash configure-mailnora.sh
+```
+
+4. 向导默认仅手动开通。输入 AUTO 会批量预建全部符合条件的员工邮箱。输入 YES 后仅将输出的 MAILNORA_PROVISION_HASH 整行复制到邮件主机。在邮件主机用 `sudoedit /etc/default/mailnora` 设置该行及 `MAILNORA_PROVISION_IP=192.168.77.11`，保留原 MAILNORA_SSO_CONFIG，避免同名重复项。填写邮件主机实际看到的专用管理源 IP。在维护窗口运行 `sudo systemctl restart mailnora`。重跑向导可以切换自动开通，保留凭据请回车，轮换输入 ROTATE 并同步新摘要。
+5. 进入「身份与权限 → 企业邮箱管理 → 立即同步」，刷新查看扫描时间和错误。系统检查 /api/sso 的发行者和客户端 ID，再用随机地址只读检查管理 API。403 请核对来源 IP 与摘要，接口版本提示请确认服务支持该 API，限流时核查邮件端访问策略。不要关闭 HTTPS 校验。
+
+### 员工入职、离职和验收
+
+1. 在「统一身份管理」创建员工。仅在按人事记录确认新地址归属后勾选核验，用户名需匹配本企业邮箱前缀。给员工分配有 Mailnora 权限的组。已有未验证用户可在邮箱列表核验未占用的新地址。存量邮箱通过可信流程在身份中心确认所有权，禁止批量标记已验证。
+2. 授权且已验证的员工可手工开通，启用 AUTO 后由同步任务预建。默认容量由 Mailnora 决定。已有同名邮箱不会被自动接管，先在 Mailnora 核对主地址及绑定的 subject 与 Keycloak 用户 ID，再使用「关联」。平台关联不会覆盖邮件端绑定。若邮件端启用了首次登录开户，先登录创建的邮箱也要核对并关联。
+3. 用测试员工在新浏览器登录工作台，点击企业邮箱，确认邮箱归属、收发和 SSO 状态。调整容量后刷新，核对返回的 MiB 值。支持 1 至 1048576 MiB，缩容前先在 Mailnora 检查已用空间。不要用管理员、特殊权限账号或保留地址测试。
+4. 员工离职时停用身份账号并撤销应用权限。后台收到平台变更后请求同步，另在每轮结束约五分钟后复查。只冻结已关联邮箱，保留邮件。手动冻结也不会因同步或重新授权被自动恢复。复职后重新启用、授权并核对邮箱，再点「恢复」。访问失败、限流或任务未完成时不得认定冻结已生效。紧急离职应在邮件端直接限制访问、撤销会话，另行处理已建立的 IMAP 等长连接。验收时用新会话验证拒绝登录和恢复。
+5. 通过 `sudo journalctl -u trustforge --since today | grep -i mailbox` 检查结果。备份并加密托管主服务器的 `/etc/trustforge/mailnora.json`、`/var/lib/trustforge/mailboxes/` 及邮件端身份绑定数据。不要把令牌放入工单、浏览器或聊天。迁移前先停止旧主机写入，恢复关联记录后核对邮箱 ID 和发行者。仅支持单个活动管理实例。不要删除关联文件来重新分配邮箱。
+6. 停用集成时先把管理配置移到仅 root 可读的备份目录，重启 TrustForge，移除邮件主机的两项 MAILNORA_PROVISION 配置并重启邮件服务。此操作保留既有邮箱、冻结状态、配额及单点登录配置。恢复前先核对两端身份与邮箱数据。
+## 邮箱管理员授权与应急登录
+
+本功能适用于已接入 Mailnora 的托管 Keycloak 部署。TrustForge 与邮件服务器分别升级，先备份两端配置、数据库和邮件数据。在独立窗口验证 https://mail.trustforge.internal/admin/login?local=1 ，保留本地管理员应急会话。两台主机的时钟要同步。未完成 Mailnora 端配套升级前不要开始授权验收。
+
+1. 在 TrustForge 0.3.5 补丁目录执行 `sudo bash upgrade-mail-console.sh`。已有邮箱凭据和自动开户设置将保留。新装一体机自动注册专用客户端 tf-mail-admin。独立管理员回调路径为 /admin/oauth/callback，员工仍使用 tf-mailnora。应用更新会短暂重启 API 和 DNS。
+2. 按配套邮件包文档启用管理登录，确认本地管理员主地址为 admin@trustforge.internal。管理授权与员工邮箱授权分开，无需把平台账号改名或修改邮箱。
+3. trustforge-operator 进入「企业邮箱管理 → 邮箱管理员」申请自己的权限。另一位已启用的平台管理员在 24 小时内用独立账号核对申请人、用户 ID 和目标地址后批准。证书操作员不能审批。申请人可取消。禁止共用账号。没有第二人时使用独立应急入口。
+4. 批准后刷新，点击「打开 Mailnora 后台」。若已有旧管理会话，退出该会话，等到批准后的下一秒再发起新登录。只有新签发的管理令牌、有效的平台管理员身份和已批准的同一用户 ID 及用户名同时满足才能通过。更名后先撤销原授权再重新申请。普通员工无需此授权。
+5. 从同一面板申请撤销，另一名管理员批准前原授权仍然有效。紧急时先停用目标身份并撤销会话，再复核撤销。平台的实时检查会拒绝已停用或失去平台管理员角色的账号。恢复旧角色可能使尚未撤销的授权重新生效。独立本地登录不受影响。
+6. 展开「管理员授权审计」查看最近 100 条申请、复核和撤销记录。历史文件为 /var/lib/trustforge/mailboxes/delegation.history，需要与身份库一起加密备份。查看 `sudo journalctl -u trustforge --since today | grep 'Mail admin'`。回滚程序不撤销授权，恢复历史备份可能带回旧授权，请先关闭邮件管理 SSO 并复核。管理登录失败时检查两端时间、HTTPS 信任、专用客户端、授权、服务端摘要和网络连通性，不要复制密码或令牌到日志。
+
+## Mailnora 员工登录迁移与超级管理员交接
+
+适用于 Ubuntu 26.04 一体机和分机部署的 Mailnora 企业版 v0.0.12。新装仍执行 `sudo bash deploy/bare-metal/install.sh --all-in-one --yes`。先备份两台虚拟机，验证本地应急登录。以下升级会短暂停止服务，两个步骤之间邮箱单点登录可能中断。保留原登录会话用于维护，迁移后用新浏览器窗口验收。
+
+在 Windows PowerShell 上传两个配套包，路径按本机仓库填写。
+
+```powershell
+Set-Location 'D:\agsun\Documents\GitHub\TrustForge\artifacts'
+scp .\trustforge-0.3.5-mailnora-linux.tar.gz .\trustforge-0.3.5-mailnora-linux.tar.gz.sha256 venti@192.168.77.11:~/
+Set-Location 'D:\agsun\Documents\GitHub\Mailnora\mailnora\artifacts\permissions-0.0.13'
+scp .\mailnora-v0.0.13-ubuntu-26.04-amd64-offline.tar .\mailnora-v0.0.13-ubuntu-26.04-amd64-offline.tar.sha256 venti@192.168.77.15:~/
+```
+
+在 TrustForge 主机 192.168.77.11 执行。使用全新解压目录，勿混入旧版文件。
+
+```bash
+cd ~
+pkg=trustforge-0.3.5-mailnora-linux.tar.gz
+sha256sum -c "$pkg.sha256" &&
+work=$(mktemp -d "$HOME/tf-mail.XXXXXXXX") &&
+tar -xzf "$pkg" -C "$work" &&
+cd "$work/trustforge-0.3.5-linux" &&
+sudo bash deploy/upgrade-ca.sh &&
+sudo systemctl is-active trustforge
+```
+
+安装或升级会保留唯一的现有超级管理员。若尚未设置，则创建独立账号 admin，使用随机临时密码，首次登录必须改密。权限按 Keycloak 用户 ID 记录，操作审计中显示 local-installer。平台管理员可以有多名，原 trustforge-operator 不会自动被提升。若同名账号或邮箱被占用，已有多名超级管理员，或现有超级管理员已停用，升级会停止。请在原系统通过复核保留一名超级管理员，或由身份管理员核实冲突。不要删除权限历史。
+
+仅由获授权的负责人在私密终端执行 `sudo cat /etc/trustforge/secrets/initial-superadmin.txt`。已有超级管理员无需读取旧文件。交接后登录工作台改密、绑定双因素并核对角色，完成后执行 `sudo rm -- /etc/trustforge/secrets/initial-superadmin.txt`。不要把临时密码发到群聊或工单。保留另一个独立平台管理员复核高风险操作。超级管理员失去登录能力时，由独立 Keycloak 应急管理员核验身份，恢复原账号密码或 MFA，保留原用户 ID。
+
+在 Mailnora 主机 192.168.77.15 执行。
+
+```bash
+cd ~
+kit=mailnora-v0.0.13-ubuntu-26.04-amd64-offline
+sha256sum -c "$kit.tar.sha256" &&
+tar -xf "$kit.tar" &&
+sudo bash "$kit/install-ubuntu.sh" --offline --admin-domain trustforge.internal mail.trustforge.internal &&
+sudo systemctl is-active mailnora &&
+curl -fsS https://mail.trustforge.internal/api/sso | python3 -m json.tool
+```
+
+员工客户端与令牌受众均为 tf-mailnora。TrustForge 原地更新旧 tf-stalwart 的客户端和 mail-audience 映射，保留客户端内部 ID、原用户组 tf-stalwart、角色 tf-access-stalwart、授权流程和回调。新旧客户端并存、非托管客户端或受众映射冲突时停止。Mailnora 仅替换本地 SSO 配置的 client_id，保留 issuer、账号绑定和原文件权限。管理员仍为 tf-mail-admin。检查返回 client_id 为 tf-mailnora、admin_sso 为 true。
+
+登录后左侧分组默认收起。配置企业邮箱管理后，“我的应用”显示企业邮箱。员工需有邮箱应用授权，并在系统中有可用邮箱或已配置自动开通。管理员可在统一身份管理中分配 Mailnora 组。接入后新建员工默认勾选企业邮箱，可取消。专用组必须仅授予邮箱登录权限。使用用户名对应的新企业邮箱，核实人事记录后另外勾选归属确认。开启自动开户时后台同步建箱，关闭时管理员需手动开通。不会按同名地址接管旧邮箱。用 xiaowang 登录，打开自己的收件箱，核对历史邮件并试收发，确认没有管理入口。未授权或冻结时按卡片提示处理。普通员工不应获得管理角色。
+
+回滚时先核实 /var/backups/mailnora-admin.latest 属于本次升级。在邮件机执行 `sudo bash ~/mailnora-v0.0.13-ubuntu-26.04-amd64-offline/install-ubuntu.sh --rollback-admin`。若原客户端为 tf-stalwart，再在主机执行 `sudo python3 -I /opt/trustforge/deploy/bare-metal/setup-identity.py --mail-client tf-stalwart`。若主机迁移成功但邮件机尚未切换，只需还原主机客户端。重新登录核对。此操作保留新邮件和平台权限历史，完整系统回退请用升级前备份。
+
+## 企业邮箱入组校验补丁
+
+适用于已完成 tf-mailnora 迁移的 TrustForge 0.3.5 企业集成版和 Mailnora v0.0.13。新装继续使用一键安装。尚未迁移的分机部署请先按上一节完成两端迁移，使用本次全量包替代上一节 TrustForge 包。已迁移的服务器只升级 TrustForge 后台。先备份主机。API 和 DNS 会短暂重启。
+
+Windows PowerShell
+
+```powershell
+Set-Location 'D:\agsun\Documents\GitHub\TrustForge\artifacts'
+scp .\trustforge-0.3.5-mail-access-r4-linux.tar.gz .\trustforge-0.3.5-mail-access-r4-linux.tar.gz.sha256 venti@192.168.77.11:~/
+ssh venti@192.168.77.11
+```
+
+在 192.168.77.11 执行
+
+```bash
+cd ~
+pkg=trustforge-0.3.5-mail-access-r4-linux.tar.gz
+sha256sum -c "$pkg.sha256" &&
+work=$(mktemp -d "$HOME/tf-mail-access.XXXXXXXX") &&
+tar -xzf "$pkg" -C "$work" &&
+cd "$work/trustforge-0.3.5-linux" &&
+sudo bash deploy/upgrade-console.sh &&
+sudo systemctl is-active trustforge &&
+curl -fsS http://127.0.0.1:5000/health/ready
+```
+
+按 Ctrl+F5 强制刷新。进入「统一身份管理」，按用户名查找员工。列表逐页核对 Keycloak 当前组和有效角色，邮箱业务状态来自最近同步。需要更新时到「企业邮箱管理」同步后刷新。检查不会自动给存量账号授权。
+
+| 邮箱状态 | 处理方法 |
+|---|---|
+| 正常、待首次登录、同步中 | 已确认专用组及邮箱角色。让员工刷新权限并登录，核对本人收件箱 |
+| 授权异常 | 检测到未完成的入组或已有绑定缺失授权。核对员工身份和在职状态后点击「一键修复」并确认 |
+| 未授权 | 无法推断此前是否主动取消。确需授权的新地址点击「授权邮箱」，不会自动认领同名邮箱 |
+| 其他授权来源 | 有有效角色但未加入专用组。检查其他组或直接授权，不重复添加 |
+| 请核对专用组、角色未生效 | 核对受管组 tf-stalwart 仅授予 tf-access-stalwart。不要将管理角色混入邮箱组 |
+| 待核实归属、待开通、待人工核对 | 在「企业邮箱管理」核实地址、绑定及邮箱 ID。核实归属后根据开户策略完成开通 |
+| 已冻结、账号停用 | 核对离职及冻结记录。入组修复不能解冻邮箱或启用账号 |
+
+新建员工时，默认勾选企业邮箱。系统按创建响应中的用户 ID 核对专用组和实际角色，最多三轮检查、两次补加入组。服务异常时弹窗会保留一次性临时密码并提示授权未确认，切勿重复创建。未返回 ID 时按「未授权」逐人核对。确认归属和授予登录权限是两项独立操作。操作日志可在主机执行 `sudo journalctl -u trustforge --since today --grep='Mailbox access'` 查看，不要发送临时密码。
+
+### 撤销平台管理员
+
+在「统一权限中心」选择目标账号，申请撤销平台管理员。申请人和复核人必须是不同的有效平台管理员，至少一人具有超级管理员权限。申请有效期 24 小时。超级管理员发起撤销时，可由其他平台管理员复核。现行规则允许被撤权人确认本人降权，授予权限时则受益人不得自批。只有两人时可让对方申请主动降权，再由超级管理员复核。离职人员不能参与时，须由另一名在职平台管理员复核。建议预先保留两名在职平台管理员协助唯一超级管理员。证书操作员不能代批。
+
+### 受保护账号与告警收件人
+
+工作台「我的应用」按有效管理授权显示「Mailnora 管理后台」，独立于员工收件箱。无个人邮箱时，超级管理员无需申请员工邮箱。若只看到「企业邮箱管理」，可打开核对授权和接入状态。完整包的 deploy/upgrade-console.sh 在服务启动成功后更新已有门户页面，回滚时使用输出的 previous-portal.js 备份恢复 /var/www/trustforge-portal/portal.js，权限设为 0644。升级后强制刷新浏览器。
+
+全新一体机安装时初始化唯一超级管理员。接入 Mailnora 管理接口和管理员单点登录后，超级管理员默认继承管理权限，无需申请员工邮箱或另行审批。重新登录，进入「企业邮箱管理 → 邮箱管理员」，确认当前账号显示「已继承邮箱管理权限」，点击「打开 Mailnora 后台」。若显示「已单独撤销」，历史撤销继续生效，恢复该授权需另一名平台管理员复核。升级不会自动覆盖撤销决定。
+
+「统一身份管理」中的个人邮箱状态仅反映收件箱。多名员工同时显示「同步异常」时，到「企业邮箱管理」查看顶部提示并点击「立即同步」，核对管理接口可用性和主机配置。不要反复删组、建箱或重新绑定管理员。
+
+超级管理员账号受保护，不能通过员工邮箱授权操作入组。保留超级管理员权限，使用独立员工账号开通个人邮箱。普通平台管理员查看受保护的应用管理员时，需由超级管理员核对邮箱授权。告警投递独立于员工入组，在「告警中心 → 邮件通知设置 → 管理员邮箱」填写实际可收信的完整邮箱地址，保存并发送测试邮件。
+
+### 证书操作员交接
+
+trustforge-cert-operator 可登记服务、测试连接、提交证书任务、配置续期及执行证书健康修复。它没有平台管理权限。当前一体机模板与 trustforge-operator 共用 TF_OIDC_DEV_PASSWORD 作为初始密码，不得把此密码分发给证书操作员。使用有权限的 Keycloak 管理员进入 trustforge-dev 领域，选择 Users → trustforge-cert-operator → Credentials → Reset password，单独设置随机临时密码并启用 Temporary。让本人首次登录改密。若不需要该账号，可停用并为具名用户单独申请证书操作员权限。

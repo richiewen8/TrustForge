@@ -12,7 +12,7 @@ v0.2.0 一体机统一使用 `https://portal.trustforge.internal/`。日常管�
 
 ## v0.1.3 高级 DNS 与 Mailnora
 
-常用区域与记录由「DNS 管理」维护。需要原生界面时，在「统一身份管理」将用户加入 technitium 组，刷新门户权限，选择「高级 DNS 控制台」。原生组 TF-DNS-Readers 默认仅获主区域查看权限，未授权用户无需该入口。Mailnora 邮诺保留内部组名 stalwart 与客户端 tf-stalwart。详见 OPERATIONS.md。
+常用区域与记录由「DNS 管理」维护。需要原生界面时，在「统一身份管理」将用户加入 technitium 组，刷新门户权限，选择「高级 DNS 控制台」。原生组 TF-DNS-Readers 默认仅获主区域查看权限，未授权用户无需该入口。Mailnora 邮诺保留内部组名 stalwart 与客户端 tf-mailnora。详见 OPERATIONS.md。
 
 ## v0.1.2 统一应用门户
 

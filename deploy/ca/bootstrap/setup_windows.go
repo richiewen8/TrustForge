@@ -80,9 +80,49 @@ func main() {
 
 const pairingDialog = `
 $ErrorActionPreference='Stop'
-Add-Type -AssemblyName Microsoft.VisualBasic
-$code=[Microsoft.VisualBasic.Interaction]::InputBox("在浏览器打开 $env:TF_WORKSPACE 登录，点击「生成设备配对码」，将代码粘贴到这里。请勿输入密码。 / Sign in at the workspace and paste your device pairing code here. Never enter a password.", "TrustForge · 绑定电脑 / Pair PC")
-[Console]::Write($code)
+Add-Type -AssemblyName System.Windows.Forms
+[Windows.Forms.Application]::EnableVisualStyles()
+$form = New-Object Windows.Forms.Form
+$form.Text = 'TrustForge · 绑定电脑 / Pair PC'
+$form.StartPosition = 'CenterScreen'
+$form.FormBorderStyle = 'FixedDialog'
+$form.MaximizeBox = $false
+$form.ClientSize = New-Object Drawing.Size(520,235)
+$form.AutoScaleMode = 'Dpi'
+$form.TopMost = $true
+$label = New-Object Windows.Forms.Label
+$label.SetBounds(18,16,480,46)
+$label.Text = '请在浏览器打开下方网址，登录后在「企业终端」生成设备配对码。 / Sign in at this address and generate a device pairing code.'
+$url = New-Object Windows.Forms.TextBox
+$url.SetBounds(18,66,480,26)
+$url.ReadOnly = $true
+$url.Text = $env:TF_WORKSPACE
+$status = New-Object Windows.Forms.Label
+$status.SetBounds(18,100,480,24)
+$status.Text = '正在等待企业 DNS 和 HTTPS / Checking connectivity…'
+$code = New-Object Windows.Forms.TextBox
+$code.SetBounds(18,130,480,26)
+$code.UseSystemPasswordChar = $true
+$ok = New-Object Windows.Forms.Button
+$ok.Text = '配对 / Pair'
+$ok.SetBounds(358,174,140,38)
+$ok.Enabled = $false
+$ok.DialogResult = 'OK'
+$form.AcceptButton = $ok
+$form.Controls.AddRange(@($label,$url,$status,$code,$ok))
+$timer = New-Object Windows.Forms.Timer
+$timer.Interval = 500
+$timer.add_Tick({
+ if([IO.File]::Exists($env:TF_READY)){
+  $status.Text = '请粘贴配对码，勿输入密码 / Paste pairing code only'
+  $ok.Enabled = $code.Text.Trim() -match '^[0-9a-f]{32}$'
+ }
+})
+$form.add_Shown({$form.Activate();$code.Focus();$timer.Start()})
+$form.add_Deactivate({$form.TopMost=$false})
+try {
+ if($form.ShowDialog() -eq 'OK'){[Console]::Write($code.Text.Trim())}
+} finally {$timer.Dispose();$form.Dispose()}
 `
 
 func prepare(inv Invitation, host, tmp, sys string, fresh bool) error {
@@ -211,27 +251,43 @@ func install(exe string) (string, error) {
 	client := http.Client{Timeout: 12 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	if shared {
 		client.Transport = &http.Transport{}
-		ready := false
-		for attempt := 0; attempt < 20; attempt++ {
-			if resp, err := client.Head(inv.Portal + "/"); err == nil {
+		// Suppress only the console. SW_HIDE can suppress the first GUI window too.
+		marker := filepath.Join(tmp, "ready")
+		prompt := exec.Command(ps, "-NoProfile", "-STA", "-Command", pairingDialog)
+		prompt.Env = append(os.Environ(), "TF_WORKSPACE="+inv.Portal, "TF_READY="+marker)
+		prompt.SysProcAttr = &syscall.SysProcAttr{CreationFlags: 0x08000000}
+		var out bytes.Buffer
+		prompt.Stdout = &out
+		if err := prompt.Start(); err != nil {
+			return "", errors.New("无法启动配对窗口，请检查 Windows PowerShell")
+		}
+		done := make(chan error, 1)
+		go func() { done <- prompt.Wait() }()
+		probe := http.Client{Transport: client.Transport, CheckRedirect: client.CheckRedirect, Timeout: 3 * time.Second}
+		deadline := time.Now().Add(90 * time.Second)
+		for {
+			if resp, err := probe.Head(inv.Portal + "/"); err == nil {
 				resp.Body.Close()
-				if resp.StatusCode == 200 {
-					ready = true
+				if resp.StatusCode == 200 && os.WriteFile(marker, nil, 0600) == nil {
 					break
 				}
 			}
-			time.Sleep(2 * time.Second)
+			if time.Now().After(deadline) {
+				prompt.Process.Kill()
+				<-done
+				return "", errors.New("请确认企业 DNS 能解析 " + base.Hostname() + "，并检查系统时间、VPN 与 HTTPS 证书")
+			}
+			select {
+			case <-done:
+				return "", errors.New("配对窗口已关闭或启动失败，请检查 Windows PowerShell 和 .NET")
+			case <-time.After(2 * time.Second):
+			}
 		}
-		if !ready {
-			return "", errors.New("请确认企业 DNS 能解析 " + base.Hostname() + "，并检查系统时间、VPN 与 HTTPS 证书")
+		if err := <-done; err != nil {
+			return "", errors.New("无法显示配对窗口，请检查 Windows PowerShell 和 .NET")
 		}
-		// Keep browser authentication outside the elevated process.
-		prompt := exec.Command(ps, "-NoProfile", "-STA", "-Command", pairingDialog)
-		prompt.Env = append(os.Environ(), "TF_WORKSPACE="+inv.Portal)
-		prompt.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-		out, err := prompt.Output()
-		code := strings.ToLower(strings.TrimSpace(string(out)))
-		if _, invalid := hex.DecodeString(code); err != nil || invalid != nil || len(code) != 32 {
+		code := strings.ToLower(strings.TrimSpace(out.String()))
+		if _, invalid := hex.DecodeString(code); invalid != nil || len(code) != 32 {
 			return "", errors.New("配对已取消或配对码无效，请重新运行安装程序")
 		}
 		inv.Invite = hash([]byte("pair:" + code))

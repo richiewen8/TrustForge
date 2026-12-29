@@ -103,9 +103,11 @@ var len=BitConverter.ToInt32(content,content.Length-4);
 var meta=JsonSerializer.Deserialize<JsonElement>(content.AsSpan(content.Length-4-len,len));
 var join=new Join("employee-pc",digest,meta.GetProperty("invite").GetString()!);
 Expect(Apply(join),204);
+if(ApprovedSubjects().Contains("employee"))throw new Exception("Pending application is not a binding");
 Expect(Apply(join),401);
 var waiting=JsonSerializer.SerializeToElement(((IValueHttpResult)Status()).Value).GetProperty("waiting")[0];
 Expect(Admin("a","accept",waiting.GetProperty("id").GetString()!),200);
+if(!ApprovedSubjects().Contains("employee"))throw new Exception("Approved subject missing");
 Expect(Admin("a","accept",waiting.GetProperty("id").GetString()!),409);
 string PairTicket(){
     var result=Installer(ctx,true);

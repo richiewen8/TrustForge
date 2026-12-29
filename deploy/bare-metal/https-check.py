@@ -8,7 +8,9 @@ import sys
 
 
 def check(host, ip, path, fingerprint):
-    if path not in ("/", "/healthcheck", "/status.php", "/health/ready"):
+    if host.lower().split('.')[0] in ('mail','mailnora'):
+        path='/api/sso'
+    if path not in ("/", "/healthcheck", "/status.php", "/health/ready", "/api/sso"):
         return "不支持的检查路径"
     addresses = {a[4][0] for a in socket.getaddrinfo(host, 443, socket.AF_INET, socket.SOCK_STREAM)}
     if addresses != {ip}:
@@ -26,6 +28,10 @@ def check(host, ip, path, fingerprint):
                 return "HTTP " + str(response.status)
             if path == "/healthcheck" and response.read(256).strip() != b"true":
                 return "Office 健康检查未返回 true"
+            if path == "/api/sso":
+                data=json.loads(response.read(65536))
+                if not isinstance(data,dict) or data.get('client_id') not in ('tf-mailnora','tf-stalwart'):
+                    return "Mailnora SSO configuration missing"
             if path == "/status.php":
                 data = json.loads(response.read(65536))
                 if not isinstance(data, dict) or data.get("installed") is not True or data.get("maintenance") is not False or data.get("needsDbUpgrade") is not False:

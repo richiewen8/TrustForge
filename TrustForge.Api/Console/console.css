@@ -45,6 +45,44 @@ footer{margin-top:auto;padding:24px 12px 0;overflow-wrap:anywhere}
 footer small{color:#91b4bd}
 footer button{padding:8px 0}
 .workspace{margin-left:220px}
+header #menu{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;padding:0;flex:none}
+#menu[aria-expanded="false"] svg{transform:scaleX(-1)}
+#menu+span{margin-right:auto}
+#sidebar nav .icon,#sidebar .brand svg{flex:none}
+#sidebar nav{overflow-x:hidden}
+#sidebar nav button{white-space:normal;overflow-wrap:anywhere;text-align:left;line-height:1.4}
+#sidebar nav button span{min-width:0}
+html[lang="en"] #sidebar nav button{gap:9px;padding-inline:9px}
+html[lang="en"] #actions{max-width:100%}
+html[lang="en"] #filter{width:min(355px,100%)}
+html[lang="en"] .bar{row-gap:10px}
+#sidebar nav .group-toggle{justify-content:space-between;color:#a0bbc9;font-size:12px;margin:12px 0 3px;padding:6px 12px}
+#sidebar nav .group-toggle .icon{width:15px;height:15px}
+#sidebar .group-toggle[aria-expanded="false"] .icon{transform:rotate(-90deg)}
+#sidebar .group-toggle[aria-expanded="false"]+div{display:none}
+.workspace-topbar{position:sticky;top:0;z-index:3;background:white}
+#page-tabs{position:relative;display:flex;align-items:stretch;overflow-x:auto;scrollbar-width:thin;gap:6px;padding:8px 3vw;background:white;border-bottom:1px solid var(--line)}
+.page-tab{display:flex;align-items:center;flex:none;border-radius:7px;color:#50677a;background:#f4f7fa}
+.page-tab.selected{background:#dbf5ef;color:#00695f}
+.page-tab button{background:none;border:0;padding:6px 12px;font-size:13px}
+.page-tab.selected button:first-child{font-weight:650}
+.page-tab .tab-close{padding:0;width:24px;height:24px;margin:0 4px 0 -5px;font-size:17px;line-height:1}
+.page-tab button:hover{background:#1027370c}
+.page-tab .tab-close:hover{background:#10273718}
+#sidebar button:focus-visible{outline:2px solid #8af1df;outline-offset:-2px}
+@media(min-width:761px){
+ #sidebar{overflow:hidden}
+ #sidebar nav{overflow-y:auto;min-height:0;scrollbar-width:thin;scrollbar-color:#466271 transparent}
+ #sidebar footer{padding-top:12px}
+ #sidebar.compact{width:72px;padding-inline:8px}
+ #sidebar.compact+.workspace{margin-left:72px}
+ #sidebar.compact .brand{font-size:0;gap:0;justify-content:center;padding-inline:0}
+ #sidebar.compact button{justify-content:center;gap:0;padding-inline:0;min-height:39px}
+ #sidebar.compact button span,#sidebar.compact #account,#sidebar.compact #role{display:none}
+ #sidebar.compact nav .group-toggle{display:none}
+ #sidebar.compact nav .group-toggle+div{display:block;border-top:1px solid #304957;padding-top:5px;margin-top:5px}
+ #sidebar.compact footer{padding:8px 0 0;border-top:1px solid #304957}
+}
 header,.heading,.end,.bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 header{background:white;border-bottom:1px solid var(--line);padding:13px 3vw;color:#637687}
 header b{color:var(--ink)}
@@ -79,6 +117,12 @@ td .link{padding-inline:5px}
 .empty{padding:42px;text-align:center;color:#65778a}
 .notice{background:#fff5de;color:#8e520a;border-radius:8px;padding:14px;margin-bottom:20px}
 dialog{border:none;border-radius:15px;width:min(590px,95%);padding:26px;color:inherit;max-height:90dvh}
+dialog:has(.notice-text){width:min(760px,95vw);padding:clamp(16px,3vw,26px);overflow:auto}
+#edit .notice-text{display:block;box-sizing:border-box;width:100%;max-width:100%;min-width:0;height:clamp(140px,40dvh,390px);margin:12px 0;padding:14px 16px;border:1px solid #b2c6d6;border-radius:9px;font:inherit;font-size:14px;line-height:1.65;color:inherit;background:transparent;white-space:pre-wrap;overflow-wrap:anywhere;resize:vertical}
+.notice-tools,dialog:has(.notice-text) .end{display:flex;flex-wrap:wrap;gap:10px;justify-content:flex-end}
+#edit .notice-confirm{display:flex;align-items:flex-start;gap:10px;margin:14px 0;line-height:1.55}
+#edit .notice-confirm input{width:16px;height:16px;flex:none;margin:3px 0}
+dialog:has(.notice-text) button{white-space:normal;overflow-wrap:anywhere;max-width:100%;height:auto}
 dialog::backdrop{background:#0d24375e;backdrop-filter:blur(3px)}
 #actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 dialog code.wrap{display:block;overflow-wrap:anywhere;user-select:all;padding:10px;background:#edf5f5;border-radius:6px}

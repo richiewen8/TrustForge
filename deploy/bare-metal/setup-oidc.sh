@@ -116,6 +116,14 @@ main() {
 
     [[ -d $SECRETS_DIR ]] || install -d -m 0750 -o root -g root "$SECRETS_DIR"
     local cred_file="$SECRETS_DIR/oidc-credentials.env"
+    local marker="$SECRETS_DIR/installer-user.id"
+    if [[ ${TF_INSTALL_ONLY_USER:-0} == 1 && ! -e $cred_file && ! -e $marker ]]; then
+        (umask 077; cat /proc/sys/kernel/random/uuid > "$marker")
+    fi
+    if [[ -f $marker ]]; then
+        ADMIN_USER="tf-install-$(cat "$marker")"
+        ADMIN_EMAIL="$ADMIN_USER@$OIDC_DOMAIN"
+    fi
     local kc_admin_pass dev_pass
     if [[ -f $cred_file ]]; then
         kc_admin_pass=$(tf_env_get "$cred_file" "KC_BOOTSTRAP_ADMIN_PASSWORD" || true)
@@ -151,6 +159,18 @@ EOF
     runuser -u "$KC_USER" -- test -w "$KC_HOME/data/h2" ||
         tf_die "Keycloak cannot write to $KC_HOME/data/h2"
     cp "$realm_src" "$KC_HOME/data/import/trustforge-dev-realm.json"
+    if [[ -f $marker ]]; then
+        python3 -I - "$KC_HOME/data/import/trustforge-dev-realm.json" "$marker" <<'PY'
+import json,sys,uuid
+from pathlib import Path
+p=Path(sys.argv[1])
+realm=json.loads(p.read_text())
+user,=[u for u in realm['users'] if u['realmRoles']==['PlatformAdmin']]
+user['id']=str(uuid.UUID(Path(sys.argv[2]).read_text().strip()))
+realm['users']=[user]
+p.write_text(json.dumps(realm))
+PY
+    fi
     chown "$KC_USER:$KC_USER" "$KC_HOME/data/import/trustforge-dev-realm.json"
     chmod 0640 "$KC_HOME/data/import/trustforge-dev-realm.json"
 

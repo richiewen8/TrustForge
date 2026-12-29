@@ -258,7 +258,7 @@ stage_tree() {
     find "$stage/$top/app" -type f -exec chmod 0644 {} +
 
     install -d -m 0755 "$stage/$top/deploy/bare-metal" "$stage/$top/docs" "$stage/$top/remote-helper"
-    for f in install.sh trustforge.service trustforge.env.example; do
+    for f in install.sh configure-mailnora.sh trustforge.service trustforge.env.example; do
         [[ -f $REPO_ROOT/deploy/bare-metal/$f ]] ||
             die "missing deploy/bare-metal/$f: the installer needs its own unit and env template,
 which it resolves relative to the package root."
@@ -268,6 +268,7 @@ which it resolves relative to the package root."
     # box means a 100644 index entry stays invisible here. Setting the mode in the packager as well
     # as in the index means a published release is installable even if the index regresses.
     chmod 0755 "$stage/$top/deploy/bare-metal/install.sh"
+    chmod 0755 "$stage/$top/deploy/bare-metal/configure-mailnora.sh"
     install -m 0755 "$REPO_ROOT/deploy/upgrade-console.sh" "$stage/$top/deploy/upgrade-console.sh"
     install -m 0755 "$REPO_ROOT/deploy/upgrade-identity.sh" "$stage/$top/deploy/upgrade-identity.sh"
     install -m 0755 "$REPO_ROOT/deploy/upgrade-renewal.sh" "$stage/$top/deploy/upgrade-renewal.sh"
@@ -324,7 +325,7 @@ which it resolves relative to the package root."
     sed -i 's|(../OPERATIONS.md)|(OPERATIONS.md)|g' "$stage/$top/docs/CONSOLE.md"
     install -m 0644 "$REPO_ROOT/IDENTITY.md" "$stage/$top/docs/IDENTITY.md"
     install -m 0644 "$REPO_ROOT/TrustForge.Api/keycloak/trustforge-web.json" "$stage/$top/deploy/bare-metal/keycloak/trustforge-web.json"
-    install -m 0755 "$REPO_ROOT/deploy/bare-metal/"{setup-identity,trustforge-identity}.py "$stage/$top/deploy/bare-metal/"
+    install -m 0755 "$REPO_ROOT/deploy/bare-metal/"{setup-identity,trustforge-identity,bootstrap-super}.py "$stage/$top/deploy/bare-metal/"
     local ca_dir="$stage/$top/deploy/ca"
     install -d -m 0755 "$ca_dir"
     install -m 0755 "$REPO_ROOT/deploy/ca/"{setup.sh,rotate.py,install-linux.sh,move-primary.sh} "$ca_dir/"
@@ -338,6 +339,11 @@ which it resolves relative to the package root."
     CGO_ENABLED=0 GOARCH=amd64 GOOS=windows go build -trimpath -ldflags='-s -w -H windowsgui' -o "$ca_dir/EndpointSetup.exe" "$bootstrap/setup_windows.go"
     install -m 0755 "$REPO_ROOT/deploy/bare-metal/connect-dns-sso.py" "$stage/$top/deploy/bare-metal/connect-dns-sso.py"
     install -m 0755 "$REPO_ROOT/deploy/bare-metal/"{setup-dr.sh,trustforge-dr.py} "$stage/$top/deploy/bare-metal/"
+    install -m 0644 "$REPO_ROOT/docs/UNIFIED-PERMISSIONS.md" "$stage/$top/docs/"
+    install -m 0644 "$REPO_ROOT/docs/FRESH-040.md" "$stage/$top/docs/"
+    install -d "$stage/$top/deploy/mailnora"
+    install -m 0755 "$REPO_ROOT"/deploy/mailnora/*.sh "$stage/$top/deploy/mailnora/"
+    sed -i 's|(docs/FRESH-040.md)|(FRESH-040.md)|g' "$stage/$top/docs/OPERATIONS.md"
     install -m 0644 "$REPO_ROOT/docs/VMWARE-RECOVERY.md" "$stage/$top/docs/"
     sed -i 's|(../OPERATIONS.md)|(OPERATIONS.md)|g' "$stage/$top/docs/VMWARE-RECOVERY.md"
     install -m 0644 "$REPO_ROOT/docs/nextcloud-10.0.0.13.md" "$stage/$top/docs/"
@@ -350,7 +356,7 @@ which it resolves relative to the package root."
         chmod 0644 "$stage/$top/docs/$f"
     done
     # OPERATIONS.md moves into docs/ in the Linux archive.
-    sed -i 's|(docs/VMWARE-|(VMWARE-|g; s|(docs/nextcloud-|(nextcloud-|g; s|(deploy/CONSOLE.md)|(CONSOLE.md)|g' "$stage/$top/docs/OPERATIONS.md"
+    sed -i 's|(docs/UNIFIED-PERMISSIONS.md)|(UNIFIED-PERMISSIONS.md)|g; s|(docs/VMWARE-|(VMWARE-|g; s|(docs/nextcloud-|(nextcloud-|g; s|(deploy/CONSOLE.md)|(CONSOLE.md)|g' "$stage/$top/docs/OPERATIONS.md"
     log "staged app/, deploy/bare-metal/, remote-helper/ and docs/ under $top/"
 }
 

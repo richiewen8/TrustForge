@@ -41,6 +41,8 @@ if [[ $setup_users == 1 ]]; then
     tf_setup_console_users 8280 "$env_file"
 fi
 [[ ! -e $new ]] || tf_die "升级目录已存在"
+[[ ! -L /var/lib/trustforge/mailboxes ]] || tf_die "邮箱数据目录不能是符号链接"
+install -d -o trustforge -g trustforge -m 0700 /var/lib/trustforge/mailboxes
 cp -a "$old" "$new"
 if [[ $payload == app ]]; then
     # Keep existing user-defined www/json/*-custom.json files in the staged copy.
@@ -70,4 +72,12 @@ if ! activate "$new" || ! tf_wait_for "管理后台启动" 40 ready; then
     tf_die "启动检查失败，已切回 $old"
 fi
 printf '%s\n' "$old" >"$new.previous"
+portal=/var/www/trustforge-portal/portal.js
+if [[ $payload == app && -f $portal && -f deploy/bare-metal/portal/portal.js ]]; then
+    install -m 0600 "$portal" "$new.previous-portal.js"
+    staged=$(mktemp "$portal.XXXXXXXX")
+    install -m 0644 deploy/bare-metal/portal/portal.js "$staged"
+    mv -fT "$staged" "$portal"
+    tf_ok "工作台已更新，旧页面备份在 $new.previous-portal.js"
+fi
 tf_ok "管理后台已启动。旧版保留在 $old，原环境配置保留在 $backup"

@@ -13,9 +13,15 @@ window.TFWorkspace = (() => {
   const links=['desk','profile'];
   if(has('PlatformAdmin')||has('CertificateOperator')||has('Auditor')){
    links.push('home','cert','ca','renew','server');
-   if(has('PlatformAdmin'))links.push('dns','users');
+   if(has('PlatformAdmin'))links.push('dns','users','permissions','mailboxes','cloud');
+   else if(has('Auditor'))links.push('permissions');
    links.push('health','alerts','jobs','audit');
    if(has('PlatformAdmin'))links.push('endpoints','recovery');
+  }
+  if(!has('PlatformAdmin')){
+   if(has('DnsAdmin'))links.push('dns');
+   if(has('MailboxAdmin'))links.push('mailboxes');
+   if(has('CloudAdmin'))links.push('cloud');
   }
   return links;
  }
@@ -30,7 +36,8 @@ window.TFWorkspace = (() => {
   return result;
  }
  const names={desk:'Workspace',profile:'My account',home:'Operations',cert:'Certificates',ca:'Certificate authority',
-  renew:'Renewal',server:'Servers',dns:'DNS management',users:'Identity & access',health:'Certificate health',
+  permissions:'Permissions',cloud:'Nextcloud access',
+  renew:'Renewal',server:'Servers',dns:'DNS management',users:'Identity & access',mailboxes:'Enterprise mail',health:'Certificate health',
   alerts:'Alerts',jobs:'Jobs',audit:'Audit',endpoints:'Endpoint management',recovery:'Disaster recovery'};
  function navTitle(k){return t(k==='home'?'运维概览':pages[k][0],names[k])}
  function labels(){
@@ -55,10 +62,25 @@ window.TFWorkspace = (() => {
  }
  function link(url,title){return '<a target="_blank" rel="noopener noreferrer" href="'+esc(url)+'">'+esc(title)+'</a>'}
  function content(me){
-  const items=apps(me.roles,config.zone);
+  const mailboxNotice={
+   access:t('请联系管理员开通邮箱权限，获批后刷新权限。','Ask IT for email access, then refresh access.'),
+   unverified:t('请联系管理员核实企业邮箱归属。','Ask IT to verify your corporate email address.'),
+   frozen:t('邮箱已冻结，请联系管理员。','Your mailbox is frozen. Contact IT.'),
+   missing:t('邮箱尚未开通，请联系管理员。','Ask IT to provision your mailbox.'),
+   review:t('请联系管理员核对邮箱绑定。','Ask IT to check your mailbox binding.')
+  }[me.mailbox];
+  const items=apps(me.roles,config.zone).filter(([key])=>key!=='mail'||!mailboxNotice);
   if(page==='desk'){
    const cards=items.map(([key,title,product,url])=>'<a class="launch '+key+'" target="_blank" rel="noopener noreferrer" href="'+esc(url)+'">'+
     icon(key)+'<span><strong>'+esc(title)+'</strong><small>'+product+'</small></span><b>↗</b></a>');
+   const owner=me.roles.includes('SuperAdmin');
+   const manage=me.roles.includes('PlatformAdmin')&&me.mailAdminDomain;
+   if(mailboxNotice&&!(me.mailbox==='access'&&(owner||manage||me.roles.includes('MailboxAdmin'))))
+    cards.unshift('<div class="launch mail" aria-disabled="true">'+icon('mail')+'<span><strong>'+t('个人邮箱','Personal email')+'</strong><small>'+esc(owner?t('请在企业邮箱管理核对个人邮箱状态。','Review personal mailbox status in Enterprise mail.'):mailboxNotice)+'</small></span></div>');
+   if(manage)
+    cards.unshift('<a class="launch mail" target="_blank" rel="noopener noreferrer" href="https://mail.'+esc(manage)+'/admin/">'+icon('mail')+'<span><strong>'+t('Mailnora 管理后台','Mailnora administration')+'</strong><small>'+t('管理邮箱、容量和账号','Manage mailboxes, quotas and accounts')+'</small></span><b>↗</b></a>');
+   else if(owner||me.roles.includes('MailboxAdmin'))
+    cards.unshift('<button class="launch mail" data-action="go" data-id="mailboxes">'+icon('mail')+'<span><strong>'+t('企业邮箱管理','Enterprise mail')+'</strong><small>'+t('查看接入状态与权限','Review integration and access')+'</small></span><b>→</b></button>');
    if(menu(me.roles).includes('home'))cards.push('<button class="launch" data-action="go" data-id="home">'+icon('server')+'<span><strong>'+navTitle('home')+'</strong><small>TrustForge</small></span><b>→</b></button>');
    return '<section class="greeting"><small>'+esc(config.zone)+'</small><h2>'+t('你好，','Welcome, ')+esc(me.name)+'</h2><p>'+
     t('在这里打开已授权的应用，或在个人中心管理账号。','Open your applications or manage your account.')+'</p></section><h2>'+t('我的应用','My applications')+'</h2><div class="launches">'+

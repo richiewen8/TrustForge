@@ -30,7 +30,7 @@ internal sealed class ServiceLifecycleManager(LifecycleStore store,TechnitiumDns
     internal static string Inspect(ServiceSnapshot row,ServiceSnapshot[] all,ZoneEntry[] entries)
     {
         var s=row.Service;
-        if(row.Shared || s.Sans.Count!=1 || all.Any(x=>x.Service.Id!=s.Id &&
+        if(row.Shared || s.Sans.Count!=1 || all.Any(x=>x.Archive?.Retired!=true && x.Service.Id!=s.Id &&
             x.Service.Sans.Any(n=>Canon(n)==Canon(s.Sans[0]))))return "shared";
         if(!ServerEnrollment.PrivateIp(s.Host) || s.Sans[0].StartsWith("*."))return "manual";
         if(entries.Length==0)return "missing";
