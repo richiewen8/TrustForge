@@ -8,6 +8,16 @@ using TrustForge.Persistence;
 
 if(args.Contains("--signature-fixture")){await new SignatureChecks().Worker();return;}
 PermissionChecks.Verify();
+var dbReport = new DatabaseReport(100000, new[]{"trustforge","stepca","keycloak"}
+    .Select(name=>new DatabaseRow(name,true,2048,2,100,170012)).ToArray(),
+    [new VerifiedBackup("verified",99000,512)],false,2000000000);
+if(DatabaseMonitor.Problem(dbReport,100001)!="" ||
+   DatabaseMonitor.Problem(dbReport,100301)=="" ||
+   DatabaseMonitor.Problem(dbReport with{Failed=true},100001)=="" ||
+   DatabaseMonitor.Problem(dbReport with{History=[]},100001)=="" ||
+   DatabaseMonitor.Problem(dbReport with{Free=1000},100001)=="")
+    throw new Exception("database monitoring thresholds");
+Console.WriteLine("PASS database alert and backup thresholds");
 if(EnrollmentChecks.ServicePath("MAIL.corp.test","/status.php")!="/api/sso" ||
    EnrollmentChecks.ServicePath("office.corp.test","/")!="/healthcheck" ||
    EnrollmentChecks.ServicePath("nextcloud.corp.test","/")!="/status.php")throw new Exception("service probe");

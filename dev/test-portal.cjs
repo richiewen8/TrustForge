@@ -117,9 +117,9 @@ run(fs.readFileSync('TrustForge.Api/Console/console.js','utf8').replace('\nstart
  assert.doesNotMatch(get('#content').innerHTML,/resetEmployee|permissionEdit/);
  grants=['Auditor'];await run("act('go','alerts')");
  assert.equal(run('page'),'alerts');
- assert.doesNotMatch(get('nav').innerHTML,/data-id="(users|mailboxes|dns|endpoints|recovery)"/);
+ assert.doesNotMatch(get('nav').innerHTML,/data-id="(users|mailboxes|dns|endpoints|databases|recovery)"/);
  grants=['PlatformAdmin'];await run("act('go','desk')");
- for(const id of ['users','mailboxes','dns','endpoints','recovery'])assert.ok(get('nav').innerHTML.includes('data-id="'+id+'"'));
+ for(const id of ['users','mailboxes','dns','endpoints','databases','recovery'])assert.ok(get('nav').innerHTML.includes('data-id="'+id+'"'));
  await run("act('go','alerts')");
  assert.match(get('#actions').innerHTML,/smtpTest/);
  await run("act('go','mailboxes')");

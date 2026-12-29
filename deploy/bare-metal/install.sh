@@ -1345,7 +1345,7 @@ stage_support_files() {
     else
         doc_src=$root
     fi
-    for f in BAREMETAL.md DEPLOYMENT.md OPERATIONS.md IDENTITY.md README.md SECURITY.md build.md CHANGELOG.md LICENSE CONSOLE.md nextcloud-10.0.0.13.md VMWARE-RECOVERY.md; do
+    for f in FRESH-040.md UNIFIED-PERMISSIONS.md BAREMETAL.md DEPLOYMENT.md OPERATIONS.md IDENTITY.md README.md SECURITY.md build.md CHANGELOG.md LICENSE CONSOLE.md nextcloud-10.0.0.13.md VMWARE-RECOVERY.md; do
         if [[ -f $doc_src/$f ]]; then
             install -m 0644 -o root -g root "$doc_src/$f" "$APP_ROOT/docs/$f"
         elif [[ -f $root/docs/$f ]]; then
