@@ -156,6 +156,15 @@ jobs:
             if docker exec "$database" pg_isready -U postgres -h 127.0.0.1 -p 55439; then break; fi
             sleep 1
           done
+          docker exec "$database" createdb -U postgres -h 127.0.0.1 -p 55439 tfmigration
+          for attempt in 1 2; do
+            docker run --rm --network "container:$database" -w /out/publish \
+              -e "ConnectionStrings__TrustForge=Host=127.0.0.1;Port=55439;Database=tfmigration;Username=postgres" \
+              trustforge-build:ci dotnet TrustForge.dll --migrate 2>&1 | tee "$RUNNER_TEMP/migrate-$attempt.log"
+            if grep -F 'Failed executing DbCommand' "$RUNNER_TEMP/migrate-$attempt.log"; then exit 1; fi
+            count=$(docker exec "$database" psql -h 127.0.0.1 -U postgres -p 55439 -d tfmigration -Atc 'SELECT count(*) FROM "__EFMigrationsHistory"')
+            test "$count" -ge 9
+          done
           docker run --rm --network "container:$database" -v "$PWD/TrustForge/dev/lifecycle-tests:/suite:ro" trustforge-build:ci bash -ec '
             mkdir -p TrustForge/dev/lifecycle-tests
             cp /suite/*.cs /suite/*.csproj TrustForge/dev/lifecycle-tests/
@@ -262,7 +271,7 @@ jobs:
         run: |
           docker build -t trustforge-dr-test - <<'EOF'
           FROM debian:13
-          RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq restic dnsutils python3 postgresql rsync nodejs
+          RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq restic dnsutils python3 postgresql rsync nodejs openssl
           EOF
           docker run --rm --network none -v "$PWD/TrustForge:/src:ro" trustforge-dr-test bash /src/deploy/release/test-dr.sh
           docker run --rm --network none -v "$PWD/TrustForge:/src:ro" trustforge-dr-test bash /src/deploy/release/test-db.sh
@@ -273,6 +282,7 @@ jobs:
       - name: Verify bundled Step CA offline and exercise interrupted install guards
         run: |
           docker run --rm --network none -v "$TF_UNPACKED:/pkg:ro" -v "$PWD/TrustForge/deploy/release:/tests:ro" trustforge-dr-test bash /tests/test-resume-ca.sh /pkg
+          docker run --rm --network none -v "$TF_UNPACKED:/pkg:ro" -v "$PWD/TrustForge/deploy/release:/tests:ro" trustforge-dr-test bash /tests/test-step-ca.sh /pkg/deploy/bare-metal/step-ca
 
       - name: Parse and lint every shell script, repo and packaged
         run: |
