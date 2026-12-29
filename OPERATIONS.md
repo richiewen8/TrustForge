@@ -1,6 +1,6 @@
 # TrustForge operations manual
 
-**v0.4.1 Debian 全新安装** 请先看[双机部署、数据库备份与恢复手册](docs/FRESH-040.md)。本地 PostgreSQL 17 管理 trustforge、keycloak、stepca 三个数据库。Keycloak 使用生产模式。本版本不执行 H2、Badger 原地迁移。下文旧版示例中的预置账号及单库恢复步骤不适用于本次全新安装。Mailnora 继续独立使用 RocksDB。
+**v0.4.2 Debian 全新安装** 请先看[双机部署、数据库备份与恢复手册](docs/FRESH-040.md)。本地 PostgreSQL 17 管理 trustforge、keycloak、stepca 三个数据库。Keycloak 使用生产模式。本版本不执行 H2、Badger 原地迁移。下文旧版示例中的预置账号及单库恢复步骤不适用于本次全新安装。Mailnora 继续独立使用 RocksDB。
 
 ## v0.3.5 统一权限增强包
 

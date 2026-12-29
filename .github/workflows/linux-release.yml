@@ -270,6 +270,10 @@ jobs:
       - name: Validate the published archive
         run: bash TrustForge/deploy/bare-metal/install.sh --validate-package "$TF_ASSETS/$TF_PKG"
 
+      - name: Verify bundled Step CA offline and exercise interrupted install guards
+        run: |
+          docker run --rm --network none -v "$TF_UNPACKED:/pkg:ro" -v "$PWD/TrustForge/deploy/release:/tests:ro" trustforge-dr-test bash /tests/test-resume-ca.sh /pkg
+
       - name: Parse and lint every shell script, repo and packaged
         run: |
           sudo apt-get -qq update && sudo apt-get -qq -y install shellcheck python3-cryptography
@@ -314,6 +318,7 @@ jobs:
             TrustForge/deploy/bare-metal/init-step-ca.sh
             TrustForge/deploy/bare-metal/init-oidc.sh
             TrustForge/deploy/release/make-package.sh
+            TrustForge/deploy/release/build-step-ca.sh
             "$TF_UNPACKED/deploy/bare-metal/install.sh"
           )
           # Verify packaged scripts

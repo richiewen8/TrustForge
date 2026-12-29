@@ -300,6 +300,8 @@ which it resolves relative to the package root."
         fi
     done
 
+    bash "$REPO_ROOT/deploy/release/build-step-ca.sh" "$stage/$top/deploy/bare-metal"
+
     # Include local Keycloak realm template used by install.sh --with-local-oidc / setup-oidc.sh
     install -d -m 0755 "$stage/$top/deploy/bare-metal/keycloak"
     [[ -f $REPO_ROOT/TrustForge.Api/keycloak/trustforge-dev-realm.json ]] ||

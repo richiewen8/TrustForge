@@ -36,8 +36,8 @@ Local CA options:
   --ca-domain HOST          CA DNS name included in TLS SANs (default: ca.trustforge.internal)
   --ca-port PORT            HTTPS listen port (default: 9000)
   --ca-bind ADDR            Listen address (default: :<ca-port>)
-  --step-ca-tag VER         step-ca source tag when building patched binary (default: 0.30.2)
-  --use-apt-step-ca         Install prebuilt step-ca from Smallstep APT instead of building patched binary
+  --step-ca-tag VER         expected bundled step-ca version (default: 0.30.2)
+  --use-apt-step-ca         Install prebuilt step-ca from Smallstep APT instead of the bundled patched binary
                             (note: unpatched v0.30.2 nosql backend has an ACME order-index bug)
 
 External CA options:
@@ -123,68 +123,31 @@ EOF
     apt-get -qq update
 }
 
-build_patched_step_ca() {
-    local build_root arch go_ver go_tarball
-    arch=$(dpkg --print-architecture)
-    case "$arch" in
-        amd64|arm64) ;;
-        *) tf_die "unsupported architecture for Go toolchain download: $arch" ;;
-    esac
-
-    if [[ -x /usr/local/bin/step-ca ]] && /usr/local/bin/step-ca version 2>/dev/null | grep -q "$STEP_CA_TAG"; then
-        tf_ok "patched /usr/local/bin/step-ca ($STEP_CA_TAG) already present"
-        return 0
-    fi
-
-    build_root=$(mktemp -d "${TMPDIR:-/var/tmp}/trustforge-stepca-build.XXXXXX")
-    # shellcheck disable=SC2064
-    trap "rm -rf '$build_root'" RETURN
-
-    go_ver=$(curl -fsSL --max-time 30 "https://go.dev/VERSION?m=text" | head -n1 | tr -d '\r\n')
-    [[ $go_ver == go* ]] || tf_die "failed to resolve Go version from go.dev"
-    go_tarball="$build_root/${go_ver}.linux-${arch}.tar.gz"
-
-    tf_log "downloading $go_ver to build patched step-ca v$STEP_CA_TAG (temp dir will be removed)"
-    curl -fsSL --max-time 180 "https://go.dev/dl/${go_ver}.linux-${arch}.tar.gz" -o "$go_tarball"
-    tar -xzf "$go_tarball" -C "$build_root"
-
-    git clone --depth 1 --branch "v${STEP_CA_TAG}" https://github.com/smallstep/certificates "$build_root/src"
-    python3 -c '
-import pathlib, sys
-p = pathlib.Path(sys.argv[1]) / "acme/db/nosql/order.go"
-text = p.read_text(encoding="utf-8")
-if text.count("_new = nil") != 1 or text.count("_old = nil") != 1:
-    sys.exit("unexpected acme/db/nosql/order.go layout; cannot safely apply orderIDs fix")
-text = text.replace("_new = nil", "_new = pendOids", 1)
-text = text.replace("_old = nil", "if oldOids == nil { _old = nil }", 1)
-p.write_text(text, encoding="utf-8")
-' "$build_root/src"
-
-    tf_log "compiling step-ca v$STEP_CA_TAG with ACME orderIDs fix"
-    (
-        cd "$build_root/src"
-        export PATH="$build_root/go/bin:$PATH"
-        export GOPATH="$build_root/gopath"
-        export GOCACHE="$build_root/gocache"
-        export GOTMPDIR="$build_root"
-        export CGO_ENABLED=0
-        go build -trimpath -o /usr/local/bin/step-ca.new ./cmd/step-ca
-    )
-    chmod 0755 /usr/local/bin/step-ca.new
-    mv -f /usr/local/bin/step-ca.new /usr/local/bin/step-ca
-    tf_ok "built patched /usr/local/bin/step-ca (v$STEP_CA_TAG)"
+install_bundled_step_ca() {
+    [[ $(dpkg --print-architecture) == amd64 && $STEP_CA_TAG == 0.30.2 ]] ||
+        tf_die "The bundled step-ca requires linux/amd64 and version 0.30.2."
+    (cd "$SCRIPT_DIR" && sha256sum --check --strict step-ca.sha256) ||
+        tf_die "Missing or damaged step-ca. Use the complete release package."
+    local tmp
+    tmp=$(mktemp /usr/local/bin/step-ca.XXXXXXXX)
+    install -m 0755 "$SCRIPT_DIR/step-ca" "$tmp"
+    "$tmp" --version | grep -F '0.30.2-trustforge' || { rm -f "$tmp"; tf_die "Unexpected step-ca version"; }
+    mv -fT "$tmp" /usr/local/bin/step-ca
+    tf_ok "installed verified bundled step-ca"
 }
 
 install_step_binaries() {
-    install_smallstep_apt_repo
-    apt-get -qq -y --no-install-recommends install step-cli
+    if ! command -v step >/dev/null || [[ $USE_APT_STEP_CA == 1 ]]; then
+        install_smallstep_apt_repo
+        apt-get -qq -y --no-install-recommends install step-cli
+    fi
     tf_ok "installed step CLI: $(step version | head -n1)"
 
     if [[ $USE_APT_STEP_CA -eq 1 ]]; then
         apt-get -qq -y --no-install-recommends install step-ca
         tf_hint "installed unpatched step-ca from APT; see OPERATIONS.md §2.1 regarding nosql orderIDs"
     else
-        build_patched_step_ca
+        install_bundled_step_ca
     fi
 }
 
@@ -233,6 +196,7 @@ setup_local_ca() {
     local bind=${CA_BIND_ADDRESS:-":${CA_PORT}"}
     local bin host_ip dns_args
 
+    cd /
     install_step_binaries
     bin=$(step_ca_bin)
 

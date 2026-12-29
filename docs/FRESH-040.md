@@ -1,4 +1,30 @@
-# TrustForge v0.4.1 与 Mailnora v0.0.15 全新安装
+# TrustForge v0.4.2 与 Mailnora v0.0.15 部署与恢复
+
+## CA 阶段续装
+
+适用范围为 v0.4.1 或 v0.4.2 默认域名布局的一体机，已写入安装状态，PostgreSQL 17 迁移已到 ServiceLifecycle，TrustForge 和 DNS 正常运行，尚未生成根 CA。常见情况是旧版编译 Step CA 时无法解析 proxy.golang.org。不要重复全新安装，不需要删除数据库、修改用户目录权限、安装 Go 或使用旧版临时脚本。续装将短暂重启 API 和 DNS。请先拍虚拟机快照。
+
+示例的主域名来自首次命令的 --zone trustforge.internal。全新安装可省略 --zone 在终端输入。续装会读 /var/lib/trustforge/install.json 的 primaryZone，指定不同值会停止。不要用续装更换域名。安装包内置 Linux amd64 Step CA，仍需访问 Debian 软件源及 Keycloak 下载站点。若已安装 Step CLI 则复用。
+
+在 Windows 的安装包目录执行
+
+```powershell
+scp .\trustforge-0.4.2-linux.tar.gz .\trustforge-0.4.2-linux.tar.gz.sha256 venti@192.168.77.11:~/
+```
+
+在主机执行，使用新解压的目录。确认输出的域名、管理员邮箱和 IP 对应当前环境。
+
+```bash
+cd ~ && sha256sum -c trustforge-0.4.2-linux.tar.gz.sha256 &&
+tar -xzf trustforge-0.4.2-linux.tar.gz &&
+cd trustforge-0.4.2-linux && sha256sum --quiet -c SHA256SUMS &&
+sudo env TF_INSTALL_IP=192.168.77.11 bash deploy/bare-metal/install.sh --resume-ca --all-in-one --zone trustforge.internal --admin-email admin@trustforge.internal --check-only &&
+sudo env TF_INSTALL_IP=192.168.77.11 bash deploy/bare-metal/install.sh --resume-ca --all-in-one --zone trustforge.internal --admin-email admin@trustforge.internal --yes
+```
+
+预检通过才会执行续装。保留已有数据库、DNS 配置及密码，更新主程序和部署工具，接着执行 CA、DNS 验证、Keycloak、HTTPS、管理员初始化与备份计划。参考下文数据库验收和首次登录。已有 CA、OIDC 或 HTTPS 配置时不要删除保护文件或重复执行，按实际失败阶段检查。需要整体回滚时恢复续装前的整机快照。
+
+## 全新安装
 
 仅用于空白服务器。主机使用 PostgreSQL 17 的本地 17/main 集群，trustforge、keycloak、stepca 各用独立数据库和角色。Keycloak 生产模式通过本机 Nginx 终止 HTTPS。无需向局域网开放 5432 或 8280。域名、密钥、DNS 配置及部分审计文件仍在文件系统中。Mailnora 单独使用 RocksDB，安装器不需要 PostgreSQL。
 
@@ -17,23 +43,23 @@ ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
 ip -br -4 address
 ```
 
-重新登录 venti 验证 sudo。固定内网 IPv4，主机 192.168.77.11，邮件机 192.168.77.15。使用新装系统盘，避免旧机同时占用地址。软件包支持 Debian 13 的 amd64 系列，安装程序通过 /etc/os-release 的 VERSION_ID=13 检测。Debian 版解压目录名为 trustforge-0.4.1-linux，请单独解压。
+重新登录 venti 验证 sudo。固定内网 IPv4，主机 192.168.77.11，邮件机 192.168.77.15。使用新装系统盘，避免旧机同时占用地址。软件包支持 Debian 13 的 amd64 系列，安装程序通过 /etc/os-release 的 VERSION_ID=13 检测。Debian 版解压目录名为 trustforge-0.4.2-linux，请单独解压。
 
 ## 1. Windows PowerShell 传包
 
 在两个安装包和对应 .sha256 所在目录执行。邮件包单独提供。先通过受信渠道核对文件摘要。
 
 ```powershell
-scp .\trustforge-0.4.1-linux.tar.gz .\trustforge-0.4.1-linux.tar.gz.sha256 venti@192.168.77.11:~/
+scp .\trustforge-0.4.2-linux.tar.gz .\trustforge-0.4.2-linux.tar.gz.sha256 venti@192.168.77.11:~/
 scp .\mailnora-v0.0.15-debian-13-amd64-offline.tar .\mailnora-v0.0.15-debian-13-amd64-offline.tar.sha256 venti@192.168.77.15:~/
 ```
 
 ## 2. 主机 192.168.77.11
 
 ```bash
-cd ~ && sha256sum -c trustforge-0.4.1-linux.tar.gz.sha256 &&
-tar -xzf trustforge-0.4.1-linux.tar.gz &&
-cd trustforge-0.4.1-linux && sha256sum --quiet -c SHA256SUMS &&
+cd ~ && sha256sum -c trustforge-0.4.2-linux.tar.gz.sha256 &&
+tar -xzf trustforge-0.4.2-linux.tar.gz &&
+cd trustforge-0.4.2-linux && sha256sum --quiet -c SHA256SUMS &&
 sudo env TF_INSTALL_IP=192.168.77.11 bash deploy/bare-metal/install.sh --all-in-one --zone trustforge.internal --admin-email admin@trustforge.internal --yes &&
 sudo cat /etc/trustforge/secrets/initial-superadmin.txt
 ```
@@ -97,7 +123,7 @@ ssh -N -L 18080:127.0.0.1:8080 venti@192.168.77.15
 主机执行以下命令，输入刚才邮件机的 ED25519 指纹。需允许 venti 从主机 SSH 到邮件机。脚本只传公钥、根证书和助手。
 
 ```bash
-cd ~/trustforge-0.4.1-linux && bash deploy/mailnora/prepare.sh
+cd ~/trustforge-0.4.2-linux && bash deploy/mailnora/prepare.sh
 ```
 
 在服务器管理手动登记 Mailnora，域名 mail.trustforge.internal，地址 192.168.77.15，端口 22，使用上面的指纹。SSH 凭据引用填 `secret://file//var/lib/trustforge/enrollment/mailnora-77.json`，部署路径 `/etc/trustforge/tls/mail/current`，属主和组 root，权限 0600，动作 mailnora-publish，检查 mailnora-check。在部署配置取服务 ID。

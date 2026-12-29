@@ -126,7 +126,9 @@ Options:
   --free-port-53           Disable systemd-resolved stub listener if it holds port 53 and point
                            /etc/resolv.conf at TrustForge (127.0.0.1) once DNS is listening.
   --with-step-ca           Also install and start local Smallstep step-ca (ACME + CRL).
-  --use-apt-step-ca        Use prebuilt step-ca from APT instead of building patched binary.
+  --use-apt-step-ca        Use unpatched step-ca from APT instead of the bundled binary.
+  --resume-ca              Resume an interrupted 0.4.1/0.4.2 package install before CA creation.
+                           Use with --all-in-one, TF_INSTALL_IP and --admin-email.
   --with-local-oidc        Also install local Keycloak OIDC provider.
   --with-acme-dns          Also configure Technitium challenge zone, API token, and ACME worker.
   --with-self-tls          Also install local trustforge-certctl and Nginx HTTPS reverse proxy.
@@ -198,6 +200,7 @@ parse_args() {
             --dry-run) DRY_RUN=1 ;;
             --yes) ASSUME_YES=1 ;;
             --resume-config) RESUME_CONFIG=1 ;;
+            --resume-ca) RESUME_CA=1 ;;
             --reseed-dns) RESEED_DNS=1 ;;
             --skip-postgres) SKIP_POSTGRES=1 ;;
             --source-dir) SOURCE_ROOT=${2:?--source-dir needs a path}; SOURCE_DIR_GIVEN=1; shift ;;
@@ -344,6 +347,7 @@ check_package_tree() {
         deploy/bare-metal/install.sh deploy/bare-metal/trustforge.service
         deploy/bare-metal/trustforge.env.example
         deploy/bare-metal/common.sh deploy/bare-metal/setup-step-ca.sh
+        deploy/bare-metal/step-ca deploy/bare-metal/step-ca.sha256 deploy/bare-metal/step-ca.LICENSE
         deploy/bare-metal/setup-oidc.sh deploy/bare-metal/setup-acme-dns.sh
         deploy/bare-metal/install-target-helper.sh deploy/bare-metal/setup-nginx-tls.sh deploy/bare-metal/configure-mailnora.sh
         deploy/bare-metal/keycloak/trustforge-dev-realm.json
@@ -1137,7 +1141,9 @@ provision_postgres() {
     ok "PostgreSQL role, database and authentication method checked"
 }
 
-run_migrations() {
+run_migrations() (
+    # Match the systemd unit even when the installer runs inside a private home.
+    cd "$APP_ROOT/app/current" || die "cannot enter the staged application directory."
     local line key val
     # This file is systemd EnvironmentFile syntax, not shell: the connection string contains ';',
     # which bash would execute as separate commands, so it is parsed rather than sourced.
@@ -1152,9 +1158,9 @@ run_migrations() {
     done <"$ENV_FILE"
     runuser --preserve-environment -u "$SERVICE_USER" -- \
         "$RUNTIME_ROOT/dotnet" "$APP_ROOT/app/current/TrustForge.dll" --migrate ||
-        die "migrations failed; resolve the database problem before the service starts."
+        die "migration process failed; check the startup or database error above."
     vlog "migrations applied"
-}
+)
 
 install_unit() {
     install -m 0644 -o root -g root "$DEPLOY_DIR/trustforge.service" "$UNIT_FILE"
@@ -1319,6 +1325,10 @@ stage_support_files() {
     if [[ -d $DEPLOY_DIR/portal && ! $DEPLOY_DIR/portal -ef $APP_ROOT/deploy/bare-metal/portal ]]; then
         cp -R "$DEPLOY_DIR/portal" "$APP_ROOT/deploy/bare-metal/"
     fi
+    if [[ -f $DEPLOY_DIR/step-ca ]]; then
+        install -m 0755 "$DEPLOY_DIR/step-ca" "$APP_ROOT/deploy/bare-metal/"
+        install -m 0644 "$DEPLOY_DIR"/step-ca.{sha256,LICENSE} "$APP_ROOT/deploy/bare-metal/"
+    fi
     local realm_src=""
     if [[ -f $DEPLOY_DIR/keycloak/trustforge-dev-realm.json ]]; then
         realm_src=$DEPLOY_DIR/keycloak/trustforge-dev-realm.json
@@ -1365,6 +1375,7 @@ stage_support_files() {
 }
 
 run_post_install_stack() {
+    cd "$APP_ROOT"
     local host_ip
     host_ip=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i=1;i<=NF;i++) if ($i=="src") {print $(i+1); exit}}' || true)
     host_ip=${TF_INSTALL_IP:-${host_ip:-127.0.0.1}}
@@ -1548,6 +1559,81 @@ configure_domains() {
     log "内网主域名 $SETUP_ZONE  管理后台 $API_DOMAIN  登录 $OIDC_DOMAIN  证书服务 $CA_DOMAIN"
 }
 
+check_ca_bundle() {
+    [[ $WITH_STEP_CA == 1 && $USE_APT_STEP_CA == 0 ]] || return 0
+    [[ $(dpkg --print-architecture) == amd64 ]] || die "Bundled step-ca requires amd64."
+    (cd "$DEPLOY_DIR" && sha256sum --strict -c step-ca.sha256) ||
+        die "Use the complete v0.4.2 package or run deploy/release/build-step-ca.sh deploy/bare-metal on a build host."
+}
+
+resume_ca_install() {
+    require_root_and_systemd
+    require_supported_host
+    [[ $INSTALL_MODE == package-extracted && $WITH_SELF_TLS == 1 && $WITH_LOCAL_OIDC == 1 &&
+       $WITH_ACME_DNS == 1 && $WITH_STEP_CA == 1 && $FREE_PORT_53 == 1 &&
+       $SKIP_POSTGRES == 0 && $RESUME_CONFIG == 0 && $USE_APT_STEP_CA == 0 &&
+       $RESEED_DNS == 0 && -z $DB_PASSWORD_FILE && -n $ADMIN_EMAIL &&
+       -n ${TF_INSTALL_IP:-} && -z $OIDC_AUTHORITY && -z $OIDC_AUDIENCE ]] ||
+        die "Use --resume-ca --all-in-one --admin-email ADDRESS and TF_INSTALL_IP from the unpacked release."
+    require_package_inputs
+    (( fail == 0 )) || die "Invalid release package."
+    check_ca_bundle
+    local zone old new latest
+    zone=$(manifest_value primaryZone "$STATE_FILE")
+    old=$(manifest_value release "$STATE_FILE")
+    [[ -n $zone && ( -z $SETUP_ZONE || $SETUP_ZONE == "$zone" ) &&
+       $old =~ ^0\.4\.[12]-[a-f0-9]+-[0-9]+$ &&
+       $(readlink -f "$APP_ROOT/app/current") == "$APP_ROOT/app/$old" ]] ||
+        die "The active release or requested zone does not match the saved installation."
+    SETUP_ZONE=$zone
+    configure_domains
+    OIDC_AUTHORITY="https://$OIDC_DOMAIN/realms/trustforge-dev"
+    OIDC_AUDIENCE=trustforge-api
+    [[ $(manifest_value apiDomain "$STATE_FILE") == "$API_DOMAIN" &&
+       $(manifest_value oidcDomain "$STATE_FILE") == "$OIDC_DOMAIN" &&
+       $CA_DOMAIN == "ca.$zone" && -s $SECRETS_DIR/stepca.pg && -s $SECRETS_DIR/keycloak.pg &&
+       ! -e /etc/step-ca/config/ca.json && ! -e /etc/step-ca/secrets/root_ca_key &&
+       ! -e $SECRETS_DIR/root_ca.crt && ! -e $SECRETS_DIR/oidc-credentials.env &&
+       ! -e /etc/nginx/sites-available/trustforge-api.conf ]] ||
+        die "Unexpected configuration or CA/OIDC already initialized. Refusing to replace installed services."
+    if ! grep -Fxq "Authentication__Authority=$OIDC_AUTHORITY" "$ENV_FILE" ||
+        ! grep -Fxq "Authentication__Audience=$OIDC_AUDIENCE" "$ENV_FILE"; then
+        die "Saved OIDC settings differ."
+    fi
+    export TF_INSTALL_IP DEBIAN_FRONTEND=noninteractive
+    ip -o -4 address show up scope global | awk '{split($4,a,"/");print a[1]}' |
+        grep -Fx -- "$TF_INSTALL_IP" >/dev/null || die "TF_INSTALL_IP must be assigned locally."
+    cd "$APP_ROOT"
+    systemctl is-active --quiet postgresql@17-main || die "PostgreSQL 17/main is not active."
+    latest=$(runuser -u postgres -- psql -XAt -p 5432 -d trustforge -v ON_ERROR_STOP=1 \
+        -c 'SELECT max("MigrationId") FROM "__EFMigrationsHistory"')
+    [[ $latest == 20261227000100_ServiceLifecycle ]] || die "Incomplete or unexpected TrustForge schema."
+    verify_runtime
+    ok "CA resume preflight: $old, $zone, $TF_INSTALL_IP, $latest"
+    if (( CHECK_ONLY || DRY_RUN )); then return 0; fi
+    confirm "Resume $zone at CA setup and restart TrustForge?" || die "Cancelled."
+    stage_support_files
+    if [[ $old != "$PKG_VERSION-$PKG_GIT_SHA_SHORT-"* ]]; then
+        new="$PKG_VERSION-$PKG_GIT_SHA_SHORT-$(date +%Y%m%d%H%M%S)"
+        cp -p "$STATE_FILE" "$STATE_FILE.before-$new"
+        stage_package_release "$new"
+        if ! systemctl restart trustforge || ! verify_runtime; then
+            ln -sfn "$APP_ROOT/app/$old" "$APP_ROOT/app/.current.new"
+            mv -T "$APP_ROOT/app/.current.new" "$APP_ROOT/app/current"
+            systemctl restart trustforge
+            die "TrustForge failed its readiness check. Restored the previous application."
+        fi
+        write_state "$new"
+    fi
+    run_post_install_stack
+    bash "$APP_ROOT/deploy/bare-metal/setup-db.sh" enable
+    # shellcheck source=/dev/null
+    . "$APP_ROOT/deploy/bare-metal/common.sh"
+    tf_install_identity_tool "$APP_ROOT/deploy/bare-metal"
+    ok "Installation complete: https://portal.$zone/"
+}
+
+RESUME_CA=0
 main() {
     if [[ ${1:-} == --resume-oidc ]]; then
         [[ $# == 1 ]] || die "use --resume-oidc alone."
@@ -1564,6 +1650,11 @@ main() {
         return $?
     fi
 
+    if (( RESUME_CA )); then
+        select_install_mode
+        resume_ca_install
+        return 0
+    fi
     configure_domains
 
     if [[ $WITH_LOCAL_OIDC -eq 1 ]]; then
@@ -1605,6 +1696,7 @@ main() {
     # a checked claim rather than an assumption; the scratch tree goes with the build tree on exit.
     prepare_package_stage
     run_preflight
+    check_ca_bundle
     [[ $CHECK_ONLY -eq 1 ]] && { log "--check-only: stopping, nothing changed."; return 0; }
     [[ $DRY_RUN -eq 1 ]] && { print_plan; log "--dry-run: nothing changed."; return 0; }
 
@@ -1707,4 +1799,4 @@ main() {
     log "See $APP_ROOT/docs/BAREMETAL.md and $APP_ROOT/docs/OPERATIONS.md for operations and verification."
 }
 
-main "$@"
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then main "$@"; fi
