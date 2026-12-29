@@ -16,6 +16,7 @@ echo
 backup=$(mktemp /root/mailnora-before-sso.XXXXXXXX)
 cp -p "$envfile" "$backup"
 echo "Backup $backup"
+# shellcheck disable=SC2317 # Called by the EXIT trap.
 rollback() {
     cp -p "$backup" "$envfile"
     rm -f "$cfg"
@@ -26,7 +27,7 @@ install -o root -g mailnora -m 0640 /dev/null "$cfg"
 echo '{"issuer":"https://id.trustforge.internal/realms/trustforge-dev","client_id":"tf-mailnora","auto_bind_verified_email":true}' > "$cfg"
 printf '\nMAILNORA_SSO_CONFIG=%s\n%s\nMAILNORA_PROVISION_IP=192.168.77.11\nMAILNORA_ADMIN_DOMAIN=trustforge.internal\n' "$cfg" "$digest" >> "$envfile"
 systemctl restart mailnora
-for i in {1..30}; do
+for _ in {1..30}; do
     if curl -fsS --max-time 3 --noproxy '*' --resolve mail.trustforge.internal:443:127.0.0.1 https://mail.trustforge.internal/api/sso |
         python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("admin_sso") is True and d.get("client_id")=="tf-mailnora" else 1)'; then
         trap - EXIT

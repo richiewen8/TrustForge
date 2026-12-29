@@ -1,23 +1,38 @@
 # TrustForge v0.4.0 与 Mailnora v0.0.14 全新安装
 
-适用于两台全新 Ubuntu 26.04 amd64 虚拟机，登录账号 venti 有 sudo 权限。以下配套脚本专用于此拓扑。先为两台旧机拍摄关机快照，断开旧机网卡，再用干净系统接替原 IP。不要把旧数据盘、Keycloak、数据库或 CA 目录挂回新机。在旧机上重跑安装会复用已有状态。保留 VPN 和离线签名机。主机需可安装依赖，并保持时间同步。核实新机控制台输出的 SSH 主机指纹再接受 SSH 连接，切勿忽略主机密钥变化。
+适用于两台全新 Debian 13.8 amd64 虚拟机，登录账号 venti 有 sudo 权限。以下配套脚本专用于此拓扑。先为两台旧机拍摄关机快照，断开旧机网卡，再用干净系统接替原 IP。不要把旧数据盘、Keycloak、数据库或 CA 目录挂回新机。在旧机上重跑安装会复用已有状态。保留 VPN 和离线签名机。主机需可安装依赖，并保持时间同步。核实新机控制台输出的 SSH 主机指纹再接受 SSH 连接，切勿忽略主机密钥变化。
+
+## 0. 新机准备
+
+两台机器分别在控制台以 root 执行以下命令。假定安装 Debian 时已创建 venti。已有 sudo 权限时可以先运行 sudo -i。安装前使用可访问软件源的 DNS 和默认路由，主机还需联网下载 .NET、Smallstep 和 Keycloak 等依赖。安装后按实际网络配置持久化内网 DNS。
+
+```bash
+apt-get update &&
+apt-get install -y sudo openssh-server ca-certificates curl openssl iproute2 bind9-dnsutils python3 libstdc++6 procps util-linux gpg tar gzip &&
+usermod -aG sudo venti &&
+systemctl enable --now ssh &&
+ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+ip -br -4 address
+```
+
+重新登录 venti 验证 sudo。固定内网 IPv4，主机 192.168.77.11，邮件机 192.168.77.15。使用新装系统盘，避免旧机同时占用地址。软件包支持 Debian 13 的 amd64 系列，安装程序通过 /etc/os-release 的 VERSION_ID=13 检测。Debian 版沿用原版的解压目录名 trustforge-0.4.0-linux，请单独解压。
 
 ## 1. Windows PowerShell 传包
 
 在两个安装包和对应 .sha256 所在目录执行。邮件包单独提供。先通过受信渠道核对文件摘要。
 
 ```powershell
-scp .\trustforge-0.4.0-linux.tar.gz .\trustforge-0.4.0-linux.tar.gz.sha256 venti@192.168.77.11:~/
-scp .\mailnora-v0.0.14-ubuntu-26.04-amd64-offline.tar .\mailnora-v0.0.14-ubuntu-26.04-amd64-offline.tar.sha256 venti@192.168.77.15:~/
+scp .\trustforge-0.4.0-debian-13-amd64.tar.gz .\trustforge-0.4.0-debian-13-amd64.tar.gz.sha256 venti@192.168.77.11:~/
+scp .\mailnora-v0.0.14-debian-13-amd64-offline.tar .\mailnora-v0.0.14-debian-13-amd64-offline.tar.sha256 venti@192.168.77.15:~/
 ```
 
 ## 2. 主机 192.168.77.11
 
 ```bash
-cd ~ && sha256sum -c trustforge-0.4.0-linux.tar.gz.sha256 &&
-tar -xzf trustforge-0.4.0-linux.tar.gz &&
+cd ~ && sha256sum -c trustforge-0.4.0-debian-13-amd64.tar.gz.sha256 &&
+tar -xzf trustforge-0.4.0-debian-13-amd64.tar.gz &&
 cd trustforge-0.4.0-linux && sha256sum --quiet -c SHA256SUMS &&
-sudo bash deploy/bare-metal/install.sh --all-in-one --zone trustforge.internal --admin-email admin@trustforge.internal --yes &&
+sudo env TF_INSTALL_IP=192.168.77.11 bash deploy/bare-metal/install.sh --all-in-one --zone trustforge.internal --admin-email admin@trustforge.internal --yes &&
 sudo cat /etc/trustforge/secrets/initial-superadmin.txt
 ```
 
@@ -29,10 +44,17 @@ sudo cat /etc/trustforge/secrets/initial-superadmin.txt
 
 ## 3. 邮件机 192.168.77.15
 
+将邮件机的 DNS 持久设为 192.168.77.11。以下两条命令应分别返回 192.168.77.15 和 10 mail.trustforge.internal.。安装器使用 dig 检查实际 A、MX 记录，无需 systemd-resolved。
+
 ```bash
-cd ~ && kit=mailnora-v0.0.14-ubuntu-26.04-amd64-offline &&
+dig +short mail.trustforge.internal A
+dig +short trustforge.internal MX
+```
+
+```bash
+cd ~ && kit=mailnora-v0.0.14-debian-13-amd64-offline &&
 sha256sum -c "$kit.tar.sha256" && tar -xf "$kit.tar" &&
-sudo bash "$kit/install-ubuntu.sh" --offline --mail-domain trustforge.internal mail.trustforge.internal &&
+sudo bash "$kit/install-debian.sh" --offline --mail-domain trustforge.internal mail.trustforge.internal &&
 sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
 sudo journalctl -u mailnora -b --no-pager
 ```

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# TrustForge bare-metal installer: Ubuntu 26.04 LTS, systemd, no Docker.
+# TrustForge bare-metal installer: Debian 13 or Ubuntu 26.04 LTS, systemd, no Docker.
 # Every decision this script freezes at first boot is explained in BAREMETAL.md.
 set -euo pipefail
 
@@ -85,7 +85,7 @@ usage() {
 Usage: install.sh [OPTION]...
 
 Installs TrustForge (API + embedded DNS engine) with PostgreSQL 17 on a physical or virtual
-Ubuntu 26.04 LTS host, with no container runtime. Run it as root. It refuses to run inside a container
+Debian 13 or Ubuntu 26.04 LTS host, with no container runtime. Run it as root. It refuses to run inside a container
 and refuses to coexist with a Docker deployment of TrustForge.
 
 Two inputs are supported, and the choice between them is explicit rather than guessed:
@@ -553,22 +553,25 @@ require_root_and_systemd() {
     [[ $(ps --no-headers -o comm 1 | tr -d '\n') == systemd ]] || die "PID 1 is not systemd; there is no sysvinit or openrc path here."
 }
 
-require_ubuntu_2604() {
+require_supported_host() {
     local id="" version=""
     [[ -r /etc/os-release ]] || die "/etc/os-release is unreadable; cannot identify the distribution."
     # shellcheck disable=SC1091
     id=$(. /etc/os-release && printf '%s' "${ID:-}")
     # shellcheck disable=SC1091
     version=$(. /etc/os-release && printf '%s' "${VERSION_ID:-}")
-    [[ $id == ubuntu && $version == 26.04 ]] ||
-        die "unsupported host ($id $version): this installer is Ubuntu 26.04 LTS only. Use the Docker path from DEPLOYMENT.md elsewhere."
+    if [[ $id == debian && $version == 13 ]]; then
+        MS_REPO_DEB=https://packages.microsoft.com/config/debian/13/packages-microsoft-prod.deb
+    elif [[ $id != ubuntu || $version != 26.04 ]]; then
+        die "unsupported host ($id $version): use Debian 13 or Ubuntu 26.04 LTS."
+    fi
     if [[ -e /.dockerenv ]]; then
         die "running inside a container; the bare-metal path assumes a host. Use DEPLOYMENT.md's Docker Compose setup instead."
     fi
     if grep -qaE '(docker|containerd|kubepods|lxc|snapshot)' /proc/1/cgroup 2>/dev/null; then
         die "PID 1 sits in a container cgroup; refusing to install."
     fi
-    ok "Ubuntu 26.04 LTS on systemd, not containerised"
+    ok "$id $version on systemd, not containerised"
 }
 
 require_build_inputs() {
@@ -733,7 +736,7 @@ check_postgres_host() {
         probe "install into it with --skip-postgres plus your own role, or decommission it deliberately first."
         return 0
     fi
-    ok "no existing PostgreSQL cluster; $PG_VERSION will come from PGDG"
+    ok "no existing PostgreSQL cluster; will install PostgreSQL $PG_VERSION"
 }
 
 check_resources_and_time() {
@@ -779,7 +782,7 @@ check_outbound() {
     if [[ $INSTALL_MODE == source ]]; then
         urls+=(https://api.nuget.org/v3/index.json)
     fi
-    if [[ $SKIP_POSTGRES -eq 0 ]]; then
+    if [[ $SKIP_POSTGRES -eq 0 && $codename != trixie ]]; then
         urls+=("https://apt.postgresql.org/pub/repos/apt/dists/${codename}-pgdg/Release")
     fi
     local url
@@ -812,7 +815,13 @@ check_dns_seed_state() {
 
 run_preflight() {
     log "preflight (read-only)"
-    require_ubuntu_2604
+    require_supported_host
+    if [[ -n ${TF_INSTALL_IP:-} ]]; then
+        [[ $TF_INSTALL_IP =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "Invalid TF_INSTALL_IP"
+        ip -o -4 address show up scope global | awk '{split($4, a, "/"); print a[1]}' |
+            grep -Fx -- "$TF_INSTALL_IP" >/dev/null ||
+            die "TF_INSTALL_IP must match an active IPv4 address on this host."
+    fi
     require_build_inputs
     check_ports
     check_docker_coexistence
@@ -847,7 +856,7 @@ print_plan() {
 
 Ordered mutations that would follow:
   1  apt-get install ca-certificates curl gnupg git openssh-client openssl ICU dnsutils
-  2  add the PGDG apt source (signed-by /etc/apt/keyrings/postgresql.gpg), install postgresql-$PG_VERSION,
+  2  install postgresql-$PG_VERSION from Debian 13 repositories or PGDG on Ubuntu,
      start postgresql@$PG_VERSION-$PG_CLUSTER
   3  fetch $MS_REPO_DEB for libmsquic; failure here only costs DoQ/DoH3
   4  install the ASP.NET Core $DOTNET_CHANNEL runtime into $RUNTIME_ROOT (permanent), link
@@ -890,6 +899,20 @@ install_postgres_repo() {
     # shellcheck disable=SC1091
     codename=$(. /etc/os-release && printf '%s' "${VERSION_CODENAME:-}")
     [[ -n $codename ]] || die "VERSION_CODENAME is missing from /etc/os-release."
+    if [[ $codename != trixie ]]; then
+        add_pgdg_source "$codename"
+    fi
+    apt-cache show "postgresql-$PG_VERSION" >/dev/null 2>&1 || die "postgresql-$PG_VERSION is not available."
+    apt-get -qq -y --no-install-recommends install "postgresql-$PG_VERSION" || die "postgresql-$PG_VERSION failed to install."
+    systemctl enable --now "postgresql@$PG_VERSION-$PG_CLUSTER" >>"$INSTALL_LOG" 2>&1 ||
+        systemctl start "postgresql@$PG_VERSION-$PG_CLUSTER" >>"$INSTALL_LOG" 2>&1 ||
+        die "the PostgreSQL $PG_VERSION cluster did not start; see $INSTALL_LOG"
+    wait_for "PostgreSQL to accept connections" 20 runuser -u postgres -- pg_isready -q ||
+        die "PostgreSQL is installed but not answering."
+}
+
+add_pgdg_source() {
+    local codename=$1
     install -d -m 0755 /etc/apt/keyrings
     if [[ ! -f /etc/apt/keyrings/postgresql.gpg ]]; then
         curl -fsS --max-time 90 "$PGDG_KEY_URL" | gpg --dearmor --yes -o /etc/apt/keyrings/postgresql.gpg ||
@@ -902,13 +925,6 @@ install_postgres_repo() {
     # Falling back to Ubuntu's PostgreSQL is refused on purpose: every validation record in this
     # repository (docker-compose.yml, HSM-KMS-HA-EVALUATION.md) is against 17.
     apt-get -qq update || die "the PGDG index could not be fetched; not falling back to Ubuntu's older PostgreSQL."
-    apt-cache show "postgresql-$PG_VERSION" >/dev/null 2>&1 || die "postgresql-$PG_VERSION is not available from PGDG."
-    apt-get -qq -y --no-install-recommends install "postgresql-$PG_VERSION" || die "postgresql-$PG_VERSION failed to install."
-    systemctl enable --now "postgresql@$PG_VERSION-$PG_CLUSTER" >>"$INSTALL_LOG" 2>&1 ||
-        systemctl start "postgresql@$PG_VERSION-$PG_CLUSTER" >>"$INSTALL_LOG" 2>&1 ||
-        die "the PostgreSQL $PG_VERSION cluster did not start; see $INSTALL_LOG"
-    wait_for "PostgreSQL to accept connections" 20 runuser -u postgres -- pg_isready -q ||
-        die "PostgreSQL is installed but not answering."
 }
 
 install_libmsquic() {
@@ -1351,7 +1367,7 @@ stage_support_files() {
 run_post_install_stack() {
     local host_ip
     host_ip=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i=1;i<=NF;i++) if ($i=="src") {print $(i+1); exit}}' || true)
-    [[ -n $host_ip ]] || host_ip="127.0.0.1"
+    host_ip=${TF_INSTALL_IP:-${host_ip:-127.0.0.1}}
 
     if [[ $WITH_STEP_CA -eq 1 ]]; then
         local -a ca_args=(--ca-domain "$CA_DOMAIN")
@@ -1419,7 +1435,7 @@ finish_https_setup() {
 
 resume_oidc() {
     require_root_and_systemd
-    require_ubuntu_2604
+    require_supported_host
     local kc=/opt/keycloak path
     local issuer
     local discovery=/realms/trustforge-dev/.well-known/openid-configuration

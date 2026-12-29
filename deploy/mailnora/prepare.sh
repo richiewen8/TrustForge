@@ -12,12 +12,14 @@ trap 'rm -f "$tmp/host.fp" "$tmp/hosts" "$tmp/mail.pub" "$tmp/root.crt" "$tmp/ro
 ssh-keyscan -T 6 -t ed25519 "$ip" > "$tmp/hosts"
 [[ $(ssh-keygen -lf "$tmp/hosts" | awk '{print $2}') == "$fp" ]] || { echo 'SSH fingerprint mismatch'; exit 1; }
 sudo -v
+# shellcheck disable=SC2024 # The invoking user owns the temporary directory.
 sudo openssl x509 -in /etc/trustforge/secrets/root_ca.crt -outform PEM > "$tmp/root.crt"
 pin=$(sudo trustforge-ca status | python3 -c 'import json,sys;print(json.load(sys.stdin)["current"])')
 [[ $(openssl x509 -in "$tmp/root.crt" -outform DER | sha256sum | cut -d' ' -f1) == "$pin" ]] || { echo 'Active root mismatch'; exit 1; }
 echo "$pin" > "$tmp/root.sha256"
 echo "Root CA SHA256: $pin"
 sudo install -d -m 700 -o trustforge -g trustforge /var/lib/trustforge/enrollment
+# shellcheck disable=SC2024 # Only the public key is returned to the invoking user.
 sudo -u trustforge bash <<'KEY' > "$tmp/mail.pub"
 set -euo pipefail
 umask 077

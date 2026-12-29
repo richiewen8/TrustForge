@@ -11,16 +11,19 @@ tf_require_root() {
     [[ $EUID -eq 0 ]] || tf_die "run as root (or sudo)."
 }
 
-tf_require_ubuntu_2604() {
+tf_require_supported_host() {
     local id="" version=""
     [[ -r /etc/os-release ]] || tf_die "/etc/os-release is unreadable; cannot identify OS."
     # shellcheck disable=SC1091
     id=$(. /etc/os-release && printf '%s' "${ID:-}")
     # shellcheck disable=SC1091
     version=$(. /etc/os-release && printf '%s' "${VERSION_ID:-}")
-    [[ $id == ubuntu && $version == 26.04 ]] ||
-        tf_die "unsupported OS ($id $version): Ubuntu 26.04 LTS is required."
+    [[ ( $id == debian && $version == 13 ) || ( $id == ubuntu && $version == 26.04 ) ]] ||
+        tf_die "unsupported OS ($id $version): Debian 13 or Ubuntu 26.04 LTS is required."
 }
+
+# Previously installed helpers still use this name.
+tf_require_ubuntu_2604() { tf_require_supported_host; }
 
 tf_wait_for() {
     local desc=$1 attempts=$2
@@ -213,5 +216,10 @@ tf_install_identity_tool() {
 }
 
 tf_detect_primary_ip() {
+    if [[ -n ${TF_INSTALL_IP:-} ]]; then
+        ip -o -4 address show up scope global | awk '{split($4, a, "/"); print a[1]}' |
+            grep -Fx -- "$TF_INSTALL_IP" || tf_die "TF_INSTALL_IP must be assigned to an active interface."
+        return
+    fi
     ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i=1;i<=NF;i++) if ($i=="src") {print $(i+1); exit}}' || true
 }
