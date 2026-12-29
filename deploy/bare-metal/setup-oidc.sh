@@ -154,10 +154,8 @@ EOF
     fi
 
     # install -d creates missing parents as root. Keycloak must also write under data.
-    install -d -m 0750 -o "$KC_USER" -g "$KC_USER" \
-        "$KC_HOME/data" "$KC_HOME/data/h2" "$KC_HOME/data/import"
-    runuser -u "$KC_USER" -- test -w "$KC_HOME/data/h2" ||
-        tf_die "Keycloak cannot write to $KC_HOME/data/h2"
+    [[ -s $SECRETS_DIR/keycloak.pg ]] || tf_die "Missing PostgreSQL provisioning. Do not switch an existing H2 realm in place."
+    install -d -m 0750 -o "$KC_USER" -g "$KC_USER" "$KC_HOME/data" "$KC_HOME/data/import"
     cp "$realm_src" "$KC_HOME/data/import/trustforge-dev-realm.json"
     if [[ -f $marker ]]; then
         python3 -I - "$KC_HOME/data/import/trustforge-dev-realm.json" "$marker" <<'PY'
@@ -190,12 +188,14 @@ TF_OIDC_DEV_USERNAME=${ADMIN_USER}
 TF_OIDC_DEV_EMAIL=${ADMIN_EMAIL}
 TF_OIDC_DEV_PASSWORD=${dev_pass}
 KC_HOSTNAME=${kc_hostname}
-KC_HOSTNAME_STRICT=false
+KC_HOSTNAME_STRICT=true
+KC_CACHE=local
 KC_HTTP_ENABLED=true
 KC_HTTP_HOST=${KC_HOST}
 KC_HTTP_PORT=${KC_PORT}
 KC_PROXY_HEADERS=xforwarded
 EOF
+        printf 'KC_DB=postgres\nKC_DB_URL=jdbc:postgresql://127.0.0.1:5432/keycloak\nKC_DB_USERNAME=keycloak\nKC_DB_PASSWORD=%s\n' "$(<"$SECRETS_DIR/keycloak.pg")"
         } >"$kc_env"
     )
     chown root:"$KC_USER" "$kc_env"
@@ -204,8 +204,8 @@ EOF
     cat >/etc/systemd/system/keycloak.service <<EOF
 [Unit]
 Description=Keycloak OIDC Provider for TrustForge
-After=network-online.target
-Wants=network-online.target
+After=network-online.target postgresql@17-main.service
+Wants=network-online.target postgresql@17-main.service
 
 [Service]
 Type=simple
@@ -213,7 +213,7 @@ User=${KC_USER}
 Group=${KC_USER}
 EnvironmentFile=${kc_env}
 WorkingDirectory=${KC_HOME}
-ExecStart=${KC_HOME}/bin/kc.sh start-dev --import-realm
+ExecStart=${KC_HOME}/bin/kc.sh start --import-realm
 Restart=on-failure
 RestartSec=5
 TimeoutStartSec=300

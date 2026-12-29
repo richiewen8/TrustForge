@@ -269,12 +269,22 @@ setup_local_ca() {
     fi
 
     configure_ca_json
+    if [[ -s /etc/trustforge/secrets/stepca.pg ]]; then
+        python3 -I - "$STEP_PATH/config/ca.json" <<'PY'
+import json,sys,pathlib
+p=pathlib.Path(sys.argv[1])
+data=json.loads(p.read_text())
+key=pathlib.Path('/etc/trustforge/secrets/stepca.pg').read_text().strip()
+data['db']={'type':'postgresql','dataSource':f'postgresql://stepca:{key}@127.0.0.1:5432/stepca?sslmode=disable'}
+p.write_text(json.dumps(data,indent=2))
+PY
+    fi
 
     cat >/etc/systemd/system/step-ca.service <<EOF
 [Unit]
 Description=Smallstep step-ca Private ACME Certificate Authority
 Documentation=https://smallstep.com/docs/step-ca
-After=network-online.target trustforge.service
+After=network-online.target trustforge.service postgresql@17-main.service
 Wants=network-online.target
 
 [Service]

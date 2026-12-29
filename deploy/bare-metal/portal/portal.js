@@ -16,7 +16,7 @@ window.TFWorkspace = (() => {
    if(has('PlatformAdmin'))links.push('dns','users','permissions','mailboxes','cloud');
    else if(has('Auditor'))links.push('permissions');
    links.push('health','alerts','jobs','audit');
-   if(has('PlatformAdmin'))links.push('endpoints','recovery');
+   if(has('PlatformAdmin'))links.push('endpoints','databases','recovery');
   }
   if(!has('PlatformAdmin')){
    if(has('DnsAdmin'))links.push('dns');
@@ -38,7 +38,7 @@ window.TFWorkspace = (() => {
  const names={desk:'Workspace',profile:'My account',home:'Operations',cert:'Certificates',ca:'Certificate authority',
   permissions:'Permissions',cloud:'Nextcloud access',
   renew:'Renewal',server:'Servers',dns:'DNS management',users:'Identity & access',mailboxes:'Enterprise mail',health:'Certificate health',
-  alerts:'Alerts',jobs:'Jobs',audit:'Audit',endpoints:'Endpoint management',recovery:'Disaster recovery'};
+  alerts:'Alerts',jobs:'Jobs',audit:'Audit',endpoints:'Endpoint management',databases:'Database center',recovery:'Disaster recovery'};
  function navTitle(k){return t(k==='home'?'运维概览':pages[k][0],names[k])}
  function labels(){
   document.documentElement.lang=language;

@@ -29,6 +29,7 @@ internal static class ConsoleEndpoints
         services.AddHttpClient("Mailnora", c => c.Timeout = TimeSpan.FromSeconds(10))
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect=false, UseCookies=false });
         services.AddSingleton<EnterpriseMail>();
+        services.AddHostedService<DatabaseMonitor>();
         services.AddSingleton<SignatureSync>();
         services.AddHostedService(p=>p.GetRequiredService<SignatureSync>());
         services.AddHostedService(p=>p.GetRequiredService<EnterpriseMail>());
@@ -172,6 +173,10 @@ internal static class ConsoleEndpoints
 
         var admin = api.MapGroup("/admin").RequireAuthorization(policy => policy.RequireRole("PlatformAdmin"));
         MailDelegation.Map(api,admin);
+        admin.MapGet("/databases", (HttpResponse response) => {
+            response.Headers.CacheControl="no-store";
+            return Results.Ok(DatabaseMonitor.Read());
+        });
         admin.AddEndpointFilter(async (context, next) =>
         {
             var http=context.HttpContext;

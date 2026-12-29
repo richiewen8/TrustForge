@@ -96,11 +96,20 @@ def capture():
     # Only support the packaged all-in-one data layout. Never follow application-owned symlinks.
     for name in FILES[:5]:
         require(Path(name).is_dir() and Path(name).resolve() == Path(name), '缺少本地目录 '+name)
-    require(any(Path('/opt/keycloak/data/h2').glob('*.mv.db')), '仅支持打包的本地 Keycloak H2')
+    databases = ['trustforge']
+    if Path('/etc/trustforge/secrets/keycloak.pg').is_file():
+        databases.append('keycloak')
+    else:
+        require(any(Path('/opt/keycloak/data/h2').glob('*.mv.db')), '未找到 Keycloak 数据库')
     ca = json.loads(Path('/etc/step-ca/config/ca.json').read_text())['db']
-    db = Path(ca['dataSource']).resolve()
-    require(db.is_dir() and db.is_relative_to('/etc/step-ca') and ca['type'].startswith('badger'),
-            'CA 数据库不在支持范围')
+    if ca['type']=='postgresql':
+        url=parse.urlsplit(ca['dataSource'])
+        require(url.hostname=='127.0.0.1' and url.port==5432 and url.path=='/stepca','仅支持本机 stepca')
+        databases.append('stepca')
+    else:
+        db = Path(ca['dataSource']).resolve()
+        require(db.is_dir() and db.is_relative_to('/etc/step-ca') and ca['type'].startswith('badger'),
+                'CA 数据库不在支持范围')
     for unit in SERVICES:
         run('systemctl', 'is-active', '--quiet', unit)
     busy = out('runuser', '-u', 'postgres', '--', 'psql', '-XAtq', '-d', 'trustforge',
@@ -108,20 +117,22 @@ def capture():
                cwd='/', timeout=15)
     require(busy == '0', '有证书任务进行中，未停服')
     size = sum(int(out('du', '-sb', f).split()[0]) for f in FILES if Path(f).exists())
-    size += int(out('runuser', '-u', 'postgres', '--', 'psql', '-XAtq', '-d', 'trustforge',
-                    '-c', 'SELECT pg_database_size(current_database())', cwd='/'))
+    for name in databases:
+        size += int(out('runuser', '-u', 'postgres', '--', 'psql', '-XAtq', '-d', name,
+                        '-c', 'SELECT pg_database_size(current_database())', cwd='/'))
     require(shutil.disk_usage(BASE).free > size*2 + 512*1024*1024, '本地暂存空间不足，未停服')
     # Short maintenance window. NAS access and encryption happen only after restart.
     save(PAUSED, SERVICES)
     try:
         run('systemctl', 'stop', *SERVICES, timeout=120)
-        with (STAGE/'trustforge.dump').open('xb') as stream:
-            run('runuser', '-u', 'postgres', '--', 'pg_dump', '-Fc', 'trustforge',
-                stdout=stream, timeout=300, cwd='/')
-        run('pg_restore', '--list', STAGE/'trustforge.dump', stdout=sp.DEVNULL)
+        for name in databases:
+            with (STAGE/(name+'.dump')).open('xb') as stream:
+                run('runuser', '-u', 'postgres', '--', 'pg_dump', '-Fc', name,
+                    stdout=stream, timeout=300, cwd='/')
+            run('pg_restore', '--list', STAGE/(name+'.dump'), stdout=sp.DEVNULL)
         run('rsync', '-aHR', '--numeric-ids', *[f for f in FILES if Path(f).exists()],
             STAGE, timeout=300)
-        save(STAGE/'manifest.json', {'format': 1, 'time': now(), 'database': 'trustforge'})
+        save(STAGE/'manifest.json', {'format': 1, 'time': now(), 'database': 'trustforge','databases':databases})
     finally:
         resume()
 
@@ -160,7 +171,10 @@ def restore(cmd, snapshot, target):
     # Some restic versions preserve the source directory prefix.
     root = target if (target/'manifest.json').exists() else target/STAGE.relative_to('/')
     require(json.loads((root/'manifest.json').read_text())['format'] == 1, '备份格式不匹配')
-    run('pg_restore', '--list', root/'trustforge.dump', stdout=sp.DEVNULL)
+    databases=json.loads((root/'manifest.json').read_text()).get('databases',['trustforge'])
+    require('trustforge' in databases and set(databases)<=set(['trustforge','keycloak','stepca']), '恢复清单无效')
+    for name in databases:
+        run('pg_restore', '--list', root/(name+'.dump'), stdout=sp.DEVNULL)
     print('隔离恢复完成，未修改运行系统', root)
 
 

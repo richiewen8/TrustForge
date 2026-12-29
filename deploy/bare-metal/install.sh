@@ -1304,7 +1304,7 @@ stage_support_files() {
         "$APP_ROOT/docs"
 
     local f
-    for f in install.sh common.sh setup-dr.sh trustforge-dr.py trustforge-identity.py setup-step-ca.sh setup-oidc.sh setup-acme-dns.sh \
+    for f in install.sh common.sh setup-dr.sh trustforge-dr.py setup-db.sh trustforge-db.py trustforge-identity.py setup-step-ca.sh setup-oidc.sh setup-acme-dns.sh \
              configure-mailnora.sh install-target-helper.sh setup-nginx-tls.sh ca-portal.py enable-ca-http.sh enroll-server.py https-check.py setup-identity.py bootstrap-super.py connect-dns-sso.py stalwart-tls.sh recover-login-tls.sh redirect-console.sh; do
         if [[ -f $DEPLOY_DIR/$f ]]; then
             install -m 0755 -o root -g root "$DEPLOY_DIR/$f" "$APP_ROOT/deploy/bare-metal/$f"
@@ -1672,6 +1672,9 @@ main() {
 
     generate_env_file "$dns_admin_password"
     provision_postgres
+    if (( WITH_LOCAL_OIDC && WITH_STEP_CA && WITH_SELF_TLS )); then
+        bash "$APP_ROOT/deploy/bare-metal/setup-db.sh" init
+    fi
     run_migrations
     if (( WITH_LOCAL_OIDC && WITH_STEP_CA && WITH_SELF_TLS )); then
         bash "$DEPLOY_DIR/setup-dr.sh" --install-dependencies
@@ -1683,6 +1686,9 @@ main() {
     prune_releases
 
     run_post_install_stack
+    if (( WITH_LOCAL_OIDC && WITH_STEP_CA && WITH_SELF_TLS )); then
+        bash "$APP_ROOT/deploy/bare-metal/setup-db.sh" enable
+    fi
     if (( WITH_LOCAL_OIDC )); then
         # shellcheck source=/dev/null
         . "$APP_ROOT/deploy/bare-metal/common.sh"

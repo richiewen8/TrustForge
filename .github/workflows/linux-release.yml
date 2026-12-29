@@ -261,10 +261,11 @@ jobs:
       - name: Exercise encrypted backup and isolated database restore
         run: |
           docker build -t trustforge-dr-test - <<'EOF'
-          FROM ubuntu:24.04
+          FROM debian:13
           RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq restic dnsutils python3 postgresql rsync nodejs
           EOF
           docker run --rm --network none -v "$PWD/TrustForge:/src:ro" trustforge-dr-test bash /src/deploy/release/test-dr.sh
+          docker run --rm --network none -v "$PWD/TrustForge:/src:ro" trustforge-dr-test bash /src/deploy/release/test-db.sh
 
       - name: Validate the published archive
         run: bash TrustForge/deploy/bare-metal/install.sh --validate-package "$TF_ASSETS/$TF_PKG"

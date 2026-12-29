@@ -24,6 +24,7 @@ const pages={
  jobs:['签发任务',()=>ui('最近 80 条手动申请与自动续期任务','Latest 80 manual and automatic certificate jobs'),'M7 5H4v16h16V5h-3M8 3h8v4H8zM8 11h8M8 16h6'],
  dns:['DNS 管理',()=>ui('管理授权区域的 A、AAAA、CNAME、MX 和 TXT 记录','Manage A, AAAA, CNAME, MX and TXT records in authorized zones'),'M2 12a10 10 0 1 0 20 0 10 10 0 1 0-20 0M2 12h20M12 2q-9 10 0 20 9-10 0-20'],
  endpoints:['终端管理中心',()=>ui('管理 Windows 与 Linux 设备，查看 VPN 分流和内网连通性','Manage Windows and Linux devices, VPN split DNS and intranet connectivity'),'M3 4h18v12H3zM12 16v4M7 20h10'],
+ databases:['数据库管理中心',()=>ui('本机 PostgreSQL 17 · 每分钟采集，刷新查看最新状态','Local PostgreSQL 17 · Samples every minute, refresh for latest'),'M4 6a8 3 0 1 0 16 0a8 3 0 1 0-16 0v12a8 3 0 0 0 16 0V6M4 12a8 3 0 0 0 16 0'],
  recovery:['备份与灾难恢复',()=>ui('加密备份、NAS 维护窗口与辅助 DNS','Encrypted backups, NAS maintenance windows and secondary DNS'),'M12 3a9 9 0 1 1-9 9M3 4v8h8M12 8v5l3 2'],
  server:['服务器管理',()=>ui('管理 SSH 部署目标与服务，检查连接和部署配置','Manage SSH targets, connectivity and deployment settings'),'M3 3h18v7H3zM3 14h18v7H3zM7 6h1M7 17h1'],
  mailboxes:['企业邮箱管理',()=>ui('管理 Mailnora 邮箱、容量和登录权限','Manage Mailnora mailboxes, storage and sign-in'),'M3 5h18v14H3zM3 6l9 7 9-7'],
@@ -59,7 +60,7 @@ if(workspace)Object.assign(pages,{
  mail:['',()=>'','M2 5h20v14H2zM2 5l10 8 10-8']
 });
 let ca,lifecycle;
-let health=new Map(),scan=0,scanning=false,recovery={};
+let health=new Map(),scan=0,scanning=false,recovery={},dbReport;
 const icon=k=>'<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="'+pages[k][2]+'"/></svg>';
 const btn=(a,label,id='',style='link')=>'<button type="button" class="'+style+'" data-action="'+a+'" data-id="'+esc(id)+'">'+esc(label)+'</button>';
 const tag=(label,tone='')=>'<span class="tag '+tone+'">'+esc(label)+'</span>';
@@ -325,7 +326,7 @@ function nav(){
   $('#subtitle').textContent=pages[page][1]();
   return;
  }
- const links=Object.keys(pages).filter(k=>admin||k==='permissions'&&model.roles.includes('Auditor')||!['cloud','permissions','dns','users','mailboxes','endpoints','recovery'].includes(k));
+ const links=Object.keys(pages).filter(k=>admin||k==='permissions'&&model.roles.includes('Auditor')||!['cloud','permissions','dns','users','mailboxes','endpoints','databases','recovery'].includes(k));
  pageNavigation(links,{cert:ui('证书服务','Certificate services'),[admin?'dns':'server']:ui('基础设施','Infrastructure')},k=>pages[k][0],model.subject);
  $('#account').textContent=model.name||$('#signin').dataset.user||model.subject;
  $('#role').textContent=model.roles.map(r=>roles[r]).filter(Boolean).join(' · ');
@@ -347,7 +348,7 @@ async function load(){
  }
  const m=await api(workspace&&!member.roles.some(r=>['PlatformAdmin','CertificateOperator','Auditor'].includes(r))?'application-console':'console');if(id!==epoch)return;
  model=m;({services,certificates:certs,jobs}=m.inventory);admin=m.roles.includes('PlatformAdmin');operator=admin||m.roles.includes('CertificateOperator');
- if(!workspace&&!admin&&['users','mailboxes','dns','cloud','endpoints','recovery'].includes(page))page='home';
+ if(!workspace&&!admin&&['users','mailboxes','dns','cloud','endpoints','databases','recovery'].includes(page))page='home';
  try{sessionStorage.setItem('trustforge.page',page)}catch{}
  $('#app').hidden=false;$('#login').hidden=true;nav();
  $('#actions').innerHTML='';$('#content').innerHTML=ui('<div class="empty">正在加载…</div>','<div class="empty">Loading…</div>');
@@ -355,6 +356,9 @@ async function load(){
   if(page==='alerts'||page==='audit'){
    const result=await api(page==='alerts'?'certificate-alerts?limit=100':'audit/export?limit=100');
    if(id!==epoch)return;activity=result;
+  }
+  if(page==='databases'){
+   const result=await api('admin/databases');if(id!==epoch)return;dbReport=result;
   }
   if(page==='recovery'){
    const result=await api('admin/recovery');if(id!==epoch)return;recovery=result;
@@ -535,6 +539,19 @@ const drLabels={
  get disable(){return ui('关闭定时备份','Disable scheduled backups')},
  get daily(){return ui('设置每日 NAS 备份','Schedule daily NAS backup')}
 };
+function databasePanel(d){
+ if(!d?.databases)return ui('<p>暂无采集结果，请检查 trustforge-db-status.timer。</p>','<p>No report. Check trustforge-db-status.timer.</p>');
+ const size=n=>(n/1048576).toLocaleString(undefined,{maximumFractionDigits:1})+' MiB';
+ const when=n=>esc(new Date(n*1000).toLocaleString());
+ const stale=Date.now()/1000-d.updated>300;
+ const late=!d.history?.length||Date.now()/1000-d.history[0].verified>93600;
+ return '<p>'+ui('采集时间 ','Sampled ')+when(d.updated)+' · '+ui('备份盘剩余 ','Backup space available ')+size(d.free)+'</p>'+
+ (stale?ui('<div class="notice">采集已过期</div>','<div class="notice">Sample expired</div>'):'')+
+ table('PostgreSQL 17',ui('数据库|状态|版本|占用空间|连接数','Database|Status|Version|Size|Connections'),d.databases.map(x=>row(esc(x.name),stale?'—':x.online?ui('可连接','Online'):ui('异常','Unavailable'),x.online?Math.floor(x.version/10000)+'.'+x.version%10000:'—',x.online?size(x.size):'—',x.online?String(x.connections):'—')))+
+ (d.failed||late?ui('<div class="notice">备份验证失败或超过 26 小时未更新</div>','<div class="notice">Backup failed or overdue</div>'):'')+
+ table(ui('已通过恢复验证的备份','Restore-tested backups'),ui('备份编号（UTC）|验证时间|压缩大小','Backup (UTC)|Verified|Compressed size'),(d.history||[]).map(x=>row(esc(x.id),when(x.verified),size(x.size))))+
+ ui('<p>每天 02:15（服务器时间）备份并在临时库恢复验证，保留最近 7 组。正式恢复须在服务器确认。邮件通知在告警中心设置。</p>','<p>Daily at 02:15 server time. Seven verified sets retained. Production recovery requires server confirmation. Configure email under Alerts.</p>');
+}
 function recoveryPanel(actions){
  if(!recovery.available)return ui('<div class="notice">未安装恢复工具，请按操作手册完成一体机升级。</div>','<div class="notice">Recovery tools missing. Follow the appliance upgrade guide.</div>');
  const s=recovery.state||{},p=s.peer,e=s.dns||{},c=s.current;
@@ -743,6 +760,7 @@ function render(){
    ui('<details><summary>查看记录</summary><pre>','<details><summary>View records</summary><pre>')+esc(JSON.stringify(x,null,2))+'</pre></details>'))),search);
  }
  if(page==='recovery')html+=recoveryPanel(actions);
+ if(page==='databases')html+=databasePanel(dbReport);
  if(page==='endpoints')html+=endpointPanel(actions,search);
  if(page==='ca')html+=rotationPanel()+caPanel(actions);
  if(page==='alerts'){

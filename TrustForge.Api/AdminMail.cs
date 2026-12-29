@@ -64,6 +64,15 @@ internal static class AdminMail
         await Send(c,"[TrustForge] 邮件通知测试","这是一封管理员测试邮件。请确认发件人及收件范围。",ct);
     }
 
+    internal static async Task<bool> DatabaseAlert(string problem,CancellationToken ct)
+    {
+        var c=Read();
+        if(!c.Enabled)return false;
+        await Send(c,"[TrustForge] PostgreSQL · "+problem,
+            $"{problem}\nUTC {DateTime.UtcNow:u}\n请前往系统运维 → 数据库管理中心核查。",ct);
+        return true;
+    }
+
     internal static async Task Notify(CertificateAlert alert,CancellationToken ct)
     {
         var c=Read();
