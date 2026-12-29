@@ -343,7 +343,6 @@ which it resolves relative to the package root."
     install -m 0644 "$REPO_ROOT/docs/FRESH-040.md" "$stage/$top/docs/"
     install -d "$stage/$top/deploy/mailnora"
     install -m 0755 "$REPO_ROOT"/deploy/mailnora/*.sh "$stage/$top/deploy/mailnora/"
-    sed -i 's|(docs/FRESH-040.md)|(FRESH-040.md)|g' "$stage/$top/docs/OPERATIONS.md"
     install -m 0644 "$REPO_ROOT/docs/VMWARE-RECOVERY.md" "$stage/$top/docs/"
     sed -i 's|(../OPERATIONS.md)|(OPERATIONS.md)|g' "$stage/$top/docs/VMWARE-RECOVERY.md"
     install -m 0644 "$REPO_ROOT/docs/nextcloud-10.0.0.13.md" "$stage/$top/docs/"
@@ -356,6 +355,7 @@ which it resolves relative to the package root."
         chmod 0644 "$stage/$top/docs/$f"
     done
     # OPERATIONS.md moves into docs/ in the Linux archive.
+    sed -i 's|(docs/FRESH-040.md)|(FRESH-040.md)|g' "$stage/$top/docs/OPERATIONS.md"
     sed -i 's|(docs/UNIFIED-PERMISSIONS.md)|(UNIFIED-PERMISSIONS.md)|g; s|(docs/VMWARE-|(VMWARE-|g; s|(docs/nextcloud-|(nextcloud-|g; s|(deploy/CONSOLE.md)|(CONSOLE.md)|g' "$stage/$top/docs/OPERATIONS.md"
     log "staged app/, deploy/bare-metal/, remote-helper/ and docs/ under $top/"
 }
