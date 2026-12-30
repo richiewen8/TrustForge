@@ -27,6 +27,22 @@ void Expect(IResult result,int status)
 {
     if((result as IStatusCodeHttpResult)?.StatusCode!=status) throw new Exception("Expected "+status+" got "+result);
 }
+{
+    using var key=System.Security.Cryptography.RSA.Create(3072);
+    var pem=key.ExportSubjectPublicKeyInfoPem()+"\n";
+    var sha=Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(pem)));
+    var request=new FirstPinRequest(pem,sha,digest,digest);
+    var user=new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub","admin"),new Claim(ClaimTypes.Role,"SuperAdmin")],"test"));
+    File.WriteAllText("status.json",JsonSerializer.Serialize(new {phase="idle",counter=0,pin="",current=digest,setupStatus="unbound"}));
+    if(FirstPin(request,new ClaimsPrincipal(),logs) is not Microsoft.AspNetCore.Http.HttpResults.ForbidHttpResult)throw new Exception();
+    Expect(FirstPin(request with {Fingerprint="wrong"},user,logs),400);
+    Expect(FirstPin(request with {Pem="-----BEGIN PRIVATE KEY-----"},user,logs),400);
+    Expect(FirstPin(request,user,logs),200);
+    Expect(FirstPin(request,user,logs),409);
+    File.Delete("queue/first-pin.json");
+    StateFile("publish");
+    Expect(FirstPin(request,user,logs),409);
+}
 StateFile("publish");
 Expect(Admin("a","approve","publish-"+new string('b',64)),409);
 Expect(Admin("a","approve","publish-"+digest),200);

@@ -391,7 +391,7 @@ async function load(){
    const list=await api((page==='cloud'?'admin/cloud':'admin/users')+'?offset='+offset+'&search='+encodeURIComponent(query));if(id!==epoch)return;users=list;
   }
   render();
-  if((['home','jobs','cert'].includes(page)&&jobs.some(j=>!j.finishedAt))||
+  if((page==='ca'&&admin&&lifecycle?.pinPending)||(['home','jobs','cert'].includes(page)&&jobs.some(j=>!j.finishedAt))||
      (['server','jobs'].includes(page)&&m.checks?.some(r=>!r.checkedAt)))
    poll=setTimeout(()=>{if(!$('dialog').open)load().catch(e=>toast(e.message))},4500);
  }catch(e){if(id===epoch)$('#content').textContent=e.message;throw e}
@@ -472,6 +472,51 @@ function reportHtml(r){
   ui('<p>最近任务　','<p>Latest job  ')+job(r.latest)+ui('</p><p>最近自动续期失败　','</p><p>Latest renewal failure  ')+job(r.lastFailure)+ui('</p><p>关联重试　','</p><p>Related retry  ')+job(r.retry)+'</p>'+
   ui('<p>失败告警　','<p>Failure alert  ')+alert(r.failureAlert)+ui('</p><p>最新告警　','</p><p>Latest alert  ')+alert(r.lastAlert)+'</p>'+
   ui('<p>端口不通请检查开机状态、防火墙和监听配置。投递失败请检查内网告警接收端。无失败记录时无法从历史确认重试是否执行。</p>','<p>If a port is unreachable, check power, firewall and listeners. For delivery failures check the alert receiver. Retry history is unavailable without a recorded failure.</p>');
+}
+function setupWizard(){
+ if(!admin)return '';
+ const s=lifecycle?.state;
+ if(!s)return '<div class="notice">'+ui('首次部署向导尚未启动，请检查 trustforge-ca.timer。','Check trustforge-ca.timer to start the setup wizard.')+'</div>';
+ const p=s.onboarding, pending=lifecycle.pinPending, stale=Date.now()/1000-s.updated>180;
+ const ready=p&&s.setupStatus==='ready'&&!stale;
+ const issues={
+  template:ui('缺少 EndpointSetup.exe 模板，请修复安装包。','Restore the EndpointSetup.exe template.'),
+  config:ui('请检查门户 config.json。','Check the portal config.json.'),
+  generation:ui('请核对门户 DNS、本机 IP 和根证书，详见下方告警。','Check portal DNS, local IP, root certificate and alerts below.'),
+  mismatch:ui('下载大小或摘要不匹配，请检查 Nginx。','Size or hash mismatch. Check Nginx.'),
+  unreachable:ui('无法连接本机 HTTP 入口，请检查 Nginx。','Cannot reach local HTTP. Check Nginx.')
+ };
+ const reason=issues[s.setupStatus]||(/^http\d+$/.test(s.setupStatus)?'HTTP '+s.setupStatus.slice(4)+' · Nginx':ui('每分钟自动生成并检测，请稍后刷新。','Generated and checked every minute. Refresh shortly.'));
+ const protectedPin=s.pinError==='protected'||s.phase!=='idle'||s.counter!==0;
+ let action=ui('仅超级管理员可首次绑定。','Only a super administrator can perform initial binding.');
+ if(s.pin)action='<code>'+esc(s.pin)+'</code>';
+ else if(protectedPin)action=ui('检测到历史绑定或轮换，请人工核对。','Check previous binding or rotation.');
+ else if(pending)action=ui('等待服务器验证，约一分钟。','Waiting for verification (about one minute).');
+ else if(model.roles.includes('SuperAdmin')&&s.setupStatus==='unbound')
+  action=(s.pinError==='invalid'?ui('验证失败，请核对授权码与公钥。','Verification failed. Check the code and key.'):'')+
+   btn('firstPin',ui('初始化签名公钥','Bind signing key'),'','primary')+' '+btn('caDownload',ui('下载离线工具','Offline tool'),'rotate.py');
+ return table(ui('首次部署向导','First deployment'),ui('步骤|状态|操作与说明','Step|Status|Instructions'),[
+  row(ui('1　离线签名公钥','1　Offline signing key'),s.pin?tag(ui('已绑定','Bound'),'good'):tag(pending?ui('验证中','Checking'):ui('待绑定','Not bound'),'warn'),action),
+  row(ui('2　生成 Windows 安装包','2　Build Windows Setup'),p?tag(ui('已生成','Built'),'good'):tag(ui('尚未就绪','Not ready'),'warn'),
+    p?'SHA-256 <code>'+esc(p.sha256)+'</code>':!s.pin?ui('绑定后自动生成，无需重新安装服务器。','Generated automatically after binding.'):esc(reason)),
+  row(ui('3　下载检测','3　Download check'),ready?tag('HTTP 200 · SHA-256','good'):tag(ui('未通过','Not verified'),'warn'),
+    stale?ui('状态已过期，请检查 trustforge-ca.timer。','Status stale. Check trustforge-ca.timer.'):ready?
+     '<code>http://'+esc(p.address)+'/TrustForge-Setup.exe</code><br>'+btn('setupDownload',ui('下载已校验安装包','Download verified installer'))+' · '+esc(date(s.updated*1000)):
+     ui('请勿分发未验证的文件。','Do not distribute unverified files.'))
+ ],btn('go',ui('刷新状态','Refresh status'),'ca'));
+}
+async function pinSigningKey(d){
+ const invalid=ui('请选择原始 signing.pem 公钥并核对离线机 SHA-256。','Select the original signing.pem and check its offline SHA-256.');
+ if(!d.pem||d.pem.size>2048||!d.pem.size)throw Error(invalid);
+ const raw=await d.pem.arrayBuffer(), pem=new TextDecoder().decode(raw);
+ const hex=buf=>Array.from(new Uint8Array(buf),b=>b.toString(16).padStart(2,'0')).join('');
+ const fingerprint=hex(await crypto.subtle.digest('SHA-256',raw));
+ if(!/^-----BEGIN PUBLIC KEY-----\n[A-Za-z0-9+\/=\n]+-----END PUBLIC KEY-----\n$/.test(pem)||fingerprint!==d.fingerprint.trim().toLowerCase())throw Error(invalid);
+ const root=lifecycle.state.current,enc=new TextEncoder();
+ const key=await crypto.subtle.importKey('raw',enc.encode(d.code.trim().toLowerCase()),{name:'HMAC',hash:'SHA-256'},false,['sign']);
+ const proof=hex(await crypto.subtle.sign('HMAC',key,enc.encode('first-pin:'+root+':'+fingerprint)));
+ await api('admin/ca-first-pin','POST',{pem,fingerprint,root,proof});
+ return ui('已提交公钥，等待服务器验证。','Submitted for server verification.');
 }
 function rotationPanel(){
  if(!admin||!lifecycle?.available)return '';
@@ -762,7 +807,8 @@ function render(){
  if(page==='recovery')html+=recoveryPanel(actions);
  if(page==='databases')html+=databasePanel(dbReport);
  if(page==='endpoints')html+=endpointPanel(actions,search);
- if(page==='ca')html+=rotationPanel()+caPanel(actions);
+ if(page==='ca')html+=setupWizard()+rotationPanel()+caPanel(actions);
+ if(admin&&page==='endpoints')html+=btn('go',ui('首次部署向导','First deployment'),'ca');
  if(page==='alerts'){
   html=rotationPanel()+html;
   if(admin)actions.innerHTML=btn('smtpTest',workspace.t('发送测试邮件','Send test email'))+btn('smtp',workspace.t('邮件通知设置','Email settings'),'','primary');
@@ -1192,6 +1238,18 @@ async function act(a,id){
     saveFile(new Blob([JSON.stringify(d,null,2)],{type:'application/json'}),'network.json');
     return ui('已导出，请由终端管理员安装','Exported. Ask an endpoint administrator to install it.');
    });
+ }
+ if(a==='firstPin')return modal(ui('初始化离线签名公钥','Bind offline signing key'),
+  '<p>'+ui('已有安全保管的签名密钥可直接使用原公钥。新建时在离线机空目录执行以下命令，只带回 signing.pem，严禁上传 signing.key。绑定后不能在此替换。','Reuse a trusted public key or run this in an empty offline folder. Transfer only signing.pem, never signing.key. Binding cannot be replaced here.')+'</p><code>python3 -I rotate.py offline-init</code>'+
+  '<label>signing.pem<input type="file" name="pem" required accept=".pem"></label>'+
+  field('fingerprint',ui('离线机显示的公钥 SHA-256','Public key SHA-256 from offline host'),'','text','required pattern="[0-9a-fA-F]{64}" autocomplete="off"')+
+  '<p>'+ui('在主服务器执行，获取仅用于首次绑定的授权码。','On the primary server, read the one-time code.')+'</p><code>sudo cat /etc/trustforge/rotation/setup-code</code>'+
+  field('code',ui('首次绑定授权码','One-time code'),'','password','required pattern="[0-9a-fA-F]{32}" autocomplete="off"'),ui('核对并绑定','Verify and bind'),pinSigningKey);
+ if(a==='setupDownload'){
+  const file=await api('admin/ca-client/TrustForge-Setup.exe');
+  const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer())),b=>b.toString(16).padStart(2,'0')).join('');
+  if(hash!==lifecycle.state.onboarding?.sha256)throw Error(ui('文件已变更，请刷新。','File changed. Refresh first.'));
+  return saveFile(file,'TrustForge-Setup.exe');
  }
  if(a==='caDownload')return saveFile(await api('admin/ca-client/'+id),id);
  if(a==='retireCA')return modal(ui('注销信任设备','Decommission trusted device'),ui('<p>确认设备 ','<p>Confirm device ')+esc(lifecycle.devices.find(d=>d.id===id).name)+ui(' 已退役。第二名管理员确认后凭据作废，终端上的证书将保留。</p>',' is retired. Credentials are invalidated after a second administrator confirms. Installed certificates remain.</p>'),ui('确认注销','Confirm decommissioning'),async()=>{

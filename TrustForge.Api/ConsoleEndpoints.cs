@@ -210,6 +210,8 @@ internal static class ConsoleEndpoints
         cloud.MapPut("/{id:guid}",(Guid id, bool grant,ClaimsPrincipal user,ConsoleIdentity kc,CancellationToken ct)=>
             kc.Cloud(null,0,id,grant,user.FindFirstValue("sub"),ct));
         admin.MapGet("/ca-lifecycle", CaLifecycle.Status);
+        admin.MapPost("/ca-first-pin", CaLifecycle.FirstPin)
+            .RequireAuthorization(p => p.RequireRole("SuperAdmin"));
         admin.MapGet("/ca-client/{name}", CaLifecycle.Download);
         admin.MapPost("/ca-lifecycle", CaLifecycle.Submit);
         api.MapPost("/endpoint/apply", CaLifecycle.Apply).AllowAnonymous()

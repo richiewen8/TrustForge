@@ -10,6 +10,9 @@ systemctl is-active --quiet step-ca
 test -s /etc/trustforge/secrets/ssh-local.json
 test -x /usr/local/sbin/trustforge-certctl
 nginx -t
+if grep -Eq '"packageVersion": "0[.]4[.][23]"' /var/lib/trustforge/install.json; then
+    exec bash deploy/upgrade-onboarding.sh
+fi
 python3 -I deploy/bare-metal/bootstrap-super.py --check
 if [[ ! -s /etc/trustforge/secrets/identity-clients.json ]]; then
     api=$(awk '$1=="server_name"{sub(/;$/,"",$2); print $2; exit}' /etc/nginx/sites-enabled/trustforge-api.conf)

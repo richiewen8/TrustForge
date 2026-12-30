@@ -20,6 +20,8 @@ internal static class CaLifecycle
     static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     internal sealed record AgentReport(string Status, string Fingerprint, long Sequence);
     internal sealed record Command(string Action, string Value);
+    internal sealed record FirstPinRequest(string Pem,string Fingerprint,string Root,string Proof);
+    const string PinQueue=Base+"queue/first-pin.json";
     internal sealed record NetworkReport(string OS, string Mode, bool Primary, bool Secondary, bool System, bool HTTPS, string Ticket, string VPN="",bool HasBackup=true,long Revision=0,string Adapter="",string Prefix="");
     sealed record Device(string Name, string Key, string Status="new", string Fingerprint="", long Sequence=0, long Seen=0,
         NetworkReport? Network=null, long Heartbeat=0, string Pending="", long Requested=0,
@@ -43,10 +45,21 @@ internal static class CaLifecycle
     static long Now => DateTimeOffset.UtcNow.ToUnixTimeSeconds();
     internal static IResult Download(string name)
     {
+        if(name=="TrustForge-Setup.exe"){
+            const string file="/var/www/trustforge-ca/TrustForge-Setup.exe";
+            if(!File.Exists(Base+"status.json") || !File.Exists(file))return Results.NotFound();
+            var state=State();
+            if(!state.TryGetProperty("onboarding",out var package) ||
+               Now-state.GetProperty("updated").GetInt64()>180 ||
+               new FileInfo(file).Length>64*1024*1024)return Results.Conflict();
+            var payload=File.ReadAllBytes(file);
+            if(Hash(payload)!=package.GetProperty("sha256").GetString())return Results.Conflict();
+            return Results.File(payload,"application/octet-stream",name);
+        }
         string? path=name switch
         {
             "signing.pem" or "update.json" or "request.json" => Base+name,
-            "TrustForgeEndpoint.msi" or "trustforge-agent" or "trustforge-agent.exe" or "install-windows.ps1" or "install-linux.sh" =>
+            "rotate.py" or "TrustForgeEndpoint.msi" or "trustforge-agent" or "trustforge-agent.exe" or "install-windows.ps1" or "install-linux.sh" =>
                 "/opt/trustforge/deploy/ca/"+name,
             _ => null
         };
@@ -105,6 +118,40 @@ internal static class CaLifecycle
                 .ToHashSet(StringComparer.Ordinal);
     }
 
+    internal static IResult FirstPin(FirstPinRequest input,ClaimsPrincipal user,ILoggerFactory logs)
+    {
+        var actor=user.FindFirstValue("sub");
+        if (!user.IsInRole("SuperAdmin") || string.IsNullOrEmpty(actor)) return Results.Forbid();
+        if(input.Pem is not {Length: >= 400 and <= 2048} ||
+           input.Proof is not {Length:64} || !input.Proof.All(char.IsAsciiHexDigit))
+            return Results.BadRequest();
+        var bytes=Encoding.UTF8.GetBytes(input.Pem);
+        if(Hash(bytes)!=input.Fingerprint || !input.Pem.StartsWith("-----BEGIN PUBLIC KEY-----\n",StringComparison.Ordinal))
+            return Results.BadRequest();
+        try {
+            using var key=RSA.Create();
+            key.ImportFromPem(input.Pem);
+            if(key.KeySize is <3072 or >8192 || input.Pem!=key.ExportSubjectPublicKeyInfoPem()+"\n")
+                return Results.BadRequest();
+        } catch(Exception e) when(e is ArgumentException or CryptographicException) {return Results.BadRequest();}
+        lock(Gate) {
+            var s=State();
+            if(s.GetProperty("phase").GetString()!="idle" || s.GetProperty("counter").GetInt64()!=0 ||
+               s.GetProperty("pin").GetString()!="" || s.GetProperty("current").GetString()!=input.Root ||
+               !s.TryGetProperty("setupStatus",out var status) || status.GetString()!="unbound" ||
+               (s.TryGetProperty("pinError",out var error) && error.GetString()=="protected") ||
+               File.Exists(Base+"signing.pem") || File.Exists(PinQueue)) return Results.Conflict();
+            var tmp=PinQueue+"."+Guid.NewGuid().ToString("N");
+            try {
+                using(var stream=File.Open(tmp,FileMode.CreateNew,FileAccess.Write))
+                    JsonSerializer.Serialize(stream,new{pem=Convert.ToBase64String(bytes),proof=input.Proof});
+                File.Move(tmp,PinQueue);
+            } finally { File.Delete(tmp); }
+            logs.CreateLogger("CaLifecycle").LogInformation("CA first pin queued by {Actor} fingerprint={Pin}",actor,input.Fingerprint);
+            return Results.Ok(new{queued=true});
+        }
+    }
+
     internal static IResult Status()
     {
         lock(Gate)
@@ -113,7 +160,7 @@ internal static class CaLifecycle
             var state=State();
             var data=Load();
             bool rollout=state.GetProperty("phase").GetString()=="activate";
-            return Results.Ok(new { available=true, state, data.Revision,data.Policy,waiting=data.Waiting.Where(x=>Now-x.At<86400).Select(x=>new{x.Name,x.User,id=Hash(Encoding.ASCII.GetBytes(x.Key)),x.At}).ToArray(), proposal=Proposal(state),
+            return Results.Ok(new { available=true, pinPending=File.Exists(PinQueue), state, data.Revision,data.Policy,waiting=data.Waiting.Where(x=>Now-x.At<86400).Select(x=>new{x.Name,x.User,id=Hash(Encoding.ASCII.GetBytes(x.Key)),x.At}).ToArray(), proposal=Proposal(state),
                 devices=data.Devices.Select(d=>new {d.Name,d.User,d.Status,d.Fingerprint,d.Sequence,d.Seen,d.Network,d.Heartbeat,d.Diagnostic,d.Tested,pending=d.Pending!="" && Now-d.Requested<900,
                     id=Hash(Encoding.ASCII.GetBytes(d.Key)),ready=rollout && Ready(d,state)}).ToArray(),
                 history=data.History.TakeLast(20).Reverse().ToArray() });

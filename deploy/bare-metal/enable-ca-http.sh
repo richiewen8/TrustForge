@@ -43,7 +43,10 @@ code{overflow-wrap:anywhere}section{border-top:1px solid #dde5ef;margin-top:24px
 <p>macOS 使用「钥匙串访问」导入系统钥匙串并配置 SSL 信任。Linux 请先将已核验的 DER 转为 PEM，再更新系统信任库。手机请使用管理员核验并分发的文件。</p>
 <section><p>安装完成后重新打开浏览器，前往 <a href="https://$domain/">HTTPS 证书门户</a> 验证，并查看各系统详细说明。</p></section></main></html>
 EOF
-install -m 0644 "$tmp/bootstrap.html" "$web/bootstrap.html"
+install -m 0644 "$tmp/bootstrap.html" "$web/bootstrap-ready.html"
+sed '/href="\/TrustForge-Setup.exe"/c\<aside>Windows 安装包尚未就绪，请联系 IT 在「CA 管理中心 → 首次部署向导」检查签名公钥和下载状态。请稍后刷新本页。<br>Windows Setup is not ready. Ask IT to check the deployment wizard and refresh this page later.</aside>' \
+    "$tmp/bootstrap.html" > "$tmp/pending.html"
+install -m 0644 "$tmp/pending.html" "$web/bootstrap.html"
 cat >"$tmp/locations" <<'EOF'
     # TrustForge CA bootstrap
     root /var/www/trustforge-ca;
@@ -82,6 +85,15 @@ if ! grep -Fq 'location = /TrustForge-Setup.exe' "$site"; then
     ' "$site" >"$tmp/ip"
     install -m 0644 "$tmp/ip" "$site"
 fi
+if ! grep -Fq 'bootstrap-live.html' "$site"; then
+    # shellcheck disable=SC2016
+    sed -e 's@location = / { try_files /bootstrap.html =404; }@location = / { try_files /bootstrap-live.html /bootstrap.html =503; }@' \
+        -e 's@location = /TrustForge-Setup.exe { default_type application/octet-stream; try_files $uri =404; }@location = /TrustForge-Setup.exe { types { } default_type application/octet-stream; error_page 503 /bootstrap.html; try_files $uri =503; }\n    location = /bootstrap.html { internal; }@' "$site" >"$tmp/wizard"
+    if ! grep -Fq 'bootstrap-live.html' "$tmp/wizard" || ! grep -Fq 'error_page 503 /bootstrap.html' "$tmp/wizard"; then
+        echo '检测到自定义下载配置，请核对站点'; exit 1
+    fi
+    install -m 0644 "$tmp/wizard" "$site"
+fi
 rollback(){
     cp -p "$tmp/original" "$site"
     nginx -t && systemctl reload nginx
@@ -96,7 +108,9 @@ if [[ ${1:-} != --prepare ]]; then
         curl --noproxy '*' -fsS --max-time 5 --resolve "$domain:80:127.0.0.1" "http://$domain/$1" | cmp - "$web/$2"
     }
     for i in 1 2 3 4 5; do
-        if check '' bootstrap.html && check root.cer root.cer; then break; fi
+        landing=bootstrap.html
+        if [[ -s $web/bootstrap-live.html ]]; then landing=bootstrap-live.html; fi
+        if check '' "$landing" && check root.cer root.cer; then break; fi
         [[ $i != 5 ]] || rollback
         sleep 1
     done

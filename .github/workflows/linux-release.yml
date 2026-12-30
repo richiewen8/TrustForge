@@ -271,7 +271,7 @@ jobs:
         run: |
           docker build -t trustforge-dr-test - <<'EOF'
           FROM debian:13
-          RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq restic dnsutils python3 postgresql rsync nodejs openssl
+          RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq restic dnsutils python3 postgresql rsync nodejs openssl curl nginx python3-cryptography iproute2
           EOF
           docker run --rm --network none -v "$PWD/TrustForge:/src:ro" trustforge-dr-test bash /src/deploy/release/test-dr.sh
           docker run --rm --network none -v "$PWD/TrustForge:/src:ro" trustforge-dr-test bash /src/deploy/release/test-db.sh
@@ -283,6 +283,7 @@ jobs:
         run: |
           docker run --rm --network none -v "$TF_UNPACKED:/pkg:ro" -v "$PWD/TrustForge/deploy/release:/tests:ro" trustforge-dr-test bash /tests/test-resume-ca.sh /pkg
           docker run --rm --network none -v "$TF_UNPACKED:/pkg:ro" -v "$PWD/TrustForge/deploy/release:/tests:ro" trustforge-dr-test bash /tests/test-step-ca.sh /pkg/deploy/bare-metal/step-ca
+          docker run --rm --network none -v "$TF_UNPACKED:/pkg:ro" -v "$PWD/TrustForge/deploy/release:/tests:ro" trustforge-dr-test bash /tests/test-onboarding.sh
 
       - name: Parse and lint every shell script, repo and packaged
         run: |
@@ -329,6 +330,8 @@ jobs:
             TrustForge/deploy/bare-metal/init-oidc.sh
             TrustForge/deploy/release/make-package.sh
             TrustForge/deploy/release/build-step-ca.sh
+            TrustForge/deploy/bare-metal/enable-ca-http.sh
+            TrustForge/deploy/upgrade-onboarding.sh
             "$TF_UNPACKED/deploy/bare-metal/install.sh"
           )
           # Verify packaged scripts

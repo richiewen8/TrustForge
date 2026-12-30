@@ -7,6 +7,9 @@ import fcntl
 import getpass
 import grp
 import hashlib
+import hmac
+import http.client
+import secrets
 import json
 import os
 from pathlib import Path
@@ -278,6 +281,68 @@ def activate(st):
     write(HOME/'state.json',encode(st))
     (HOME/'switching').unlink()
 
+def bootstrap_pin(st, pin):
+    """Only a root-authorized first pin. Never use an untrusted queue path as a key file."""
+    code=HOME/'setup-code'
+    pending=QUEUE/'first-pin.json'
+    if pin.exists():
+        code.unlink(missing_ok=True)
+        pending.unlink(missing_ok=True)
+        st.pop('pinError',None)
+        return
+    if st['phase']!='idle' or st['counter']!=0 or st.get('pin') or (PUB/'signing.pem').exists():
+        st['pinError']='protected'
+        return
+    if not code.exists():
+        write(code,(secrets.token_hex(16)+'\n').encode())
+    try:
+        fd=os.open(pending,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+    except FileNotFoundError:
+        return
+    except OSError:
+        st['pinError']='invalid'
+        return
+    try:
+        with os.fdopen(fd,'rb') as f:
+            info=os.fstat(fd)
+            require(stat.S_ISREG(info.st_mode) and info.st_size<=8192,'Invalid request')
+            req=json.loads(f.read(8193))
+        data=unb64(req['pem'])
+        message='first-pin:'+fingerprint(cert(ROOT))+':'+fp(data)
+        expected=hmac.new(code.read_bytes().strip(),message.encode(),'sha256').hexdigest()
+        require(hmac.compare_digest(expected,req['proof']),'Invalid proof')
+        key=ser.load_pem_public_key(data)
+        require(isinstance(key,rsa.RSAPublicKey) and 3072<=key.key_size<=8192 and
+                data==key.public_bytes(PEM,ser.PublicFormat.SubjectPublicKeyInfo),'Invalid key')
+    except Exception:
+        st['pinError']='invalid'
+        print('First signing key rejected',file=sys.stderr)
+    else:
+        write(pin,data,0o644)
+        code.unlink(missing_ok=True)
+        st.pop('pinError',None)
+        print('First signing key pinned SHA256='+fp(data),file=sys.stderr)
+    finally:
+        pending.unlink(missing_ok=True)
+
+
+def verify_download(package):
+    # Check the IP virtual host, without following redirects or using a proxy.
+    conn=http.client.HTTPConnection('127.0.0.1',80,timeout=5)
+    try:
+        conn.request('GET','/TrustForge-Setup.exe',headers={'Host':package['address']})
+        r=conn.getresponse()
+        if r.status!=200:
+            return 'http'+str(r.status)
+        if r.getheader('Content-Length')!=str(package['size']):
+            return 'mismatch'
+        return 'ready' if fp(r.read(package['size']))==package['sha256'] else 'mismatch'
+    except (OSError,http.client.HTTPException):
+        return 'unreachable'
+    finally:
+        conn.close()
+
+
 def onboarding(st, pin, template=Path('/opt/trustforge/deploy/ca/EndpointSetup.exe'),
                config=Path('/var/www/trustforge-portal/config.json')):
     # This public artifact must never contain a personal invitation or a private key.
@@ -287,13 +352,15 @@ def onboarding(st, pin, template=Path('/opt/trustforge/deploy/ca/EndpointSetup.e
     target=SITE/'TrustForge-Setup.exe'
     if not pin.exists() or not template.exists() or not config.exists():
         target.unlink(missing_ok=True)
+        st['setupStatus']='unbound' if not pin.exists() else ('template' if not template.exists() else 'config')
         return None
     zone=read(config)['zone']
     require(re.fullmatch(r'[a-z0-9][a-z0-9.-]+',zone),'Invalid zone')
     host='portal.'+zone
-    addresses={a[4][0] for a in socket.getaddrinfo(host,443,socket.AF_INET)}
+    addresses={a[4][0] for a in socket.getaddrinfo(host+'.',443,socket.AF_INET)}
     local={addr['local'] for iface in json.loads(subprocess.check_output(
         ['/usr/sbin/ip','-j','-4','addr','show','scope','global'])) for addr in iface['addr_info']}
+    require(len(addresses & local)==1,'Check portal DNS and local IP')
     ip,=addresses & local
     require(not ipaddress.ip_address(ip).is_loopback,'Invalid portal address')
     key=pin.read_bytes()
@@ -305,11 +372,12 @@ def onboarding(st, pin, template=Path('/opt/trustforge/deploy/ca/EndpointSetup.e
     payload=template.read_bytes()+body+len(body).to_bytes(4,'little')
     if not target.exists() or target.read_bytes()!=payload:
         write(target,payload,0o644)
-    return dict(address=ip,portal='https://'+host,sha256=fp(payload))
+    return dict(address=ip,portal='https://'+host,sha256=fp(payload),size=len(payload))
 
 
 def describe(st):
     pin=HOME/'signing.pem'
+    bootstrap_pin(st,pin)
     group=grp.getgrnam('trustforge').gr_gid
     if pin.exists() and not (PUB/'signing.pem').exists():
         write(PUB/'signing.pem',pin.read_bytes(),0o640,0,group)
@@ -324,10 +392,22 @@ def describe(st):
     try:
         package=onboarding(st,pin)
         if package:
-            st['onboarding']=package
+            st['setupStatus']=verify_download(package)
+            if st['setupStatus']=='ready':
+                st['onboarding']=package
+            else:
+                alerts.append('Windows download: '+st['setupStatus'])
     except Exception as exc:
+        st['setupStatus']='generation'
         (SITE/'TrustForge-Setup.exe').unlink(missing_ok=True)
         alerts.append('Windows onboarding unavailable: '+str(exc)[:150])
+    live=SITE/'bootstrap-live.html'
+    ready=SITE/'bootstrap-ready.html'
+    if st.get('onboarding') and ready.is_file():
+        if not live.exists() or live.read_bytes()!=ready.read_bytes():
+            write(live,ready.read_bytes(),0o644)
+    else:
+        live.unlink(missing_ok=True)
     for label,n,limit in [('Root',st['rootDays'],365),('Intermediate',st['issuerDays'],180)]:
         if n<=limit:
             alerts.append(f'{label} CA: {n} days')

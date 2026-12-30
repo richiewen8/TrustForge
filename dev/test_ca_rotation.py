@@ -50,7 +50,24 @@ def test(base):
     with patch('getpass.getpass',side_effect=['wrong',password,password,password]),patch('builtins.input',return_value=v['requestHash']):
         g['sign'](Path('home/request.json'))
     assert Path('signing.key').read_bytes()==original
-    Path('home/signing.pem').write_bytes(Path('signing.pem').read_bytes())
+    first=dict(phase='idle',counter=0)
+    pin=Path('home/signing.pem')
+    request=Path('queue/first-pin.json')
+    code=Path('home/setup-code')
+    g['bootstrap_pin'](first,pin)
+    assert code.stat().st_mode & 0o777 == 0o600
+    data=Path('signing.pem').read_bytes()
+    request.write_bytes(g['encode'](dict(pem=g['b64'](data),proof='0'*64)))
+    g['bootstrap_pin'](first,pin)
+    assert first['pinError']=='invalid' and not pin.exists() and not request.exists()
+    message='first-pin:'+g['fingerprint'](ca)+':'+g['fp'](data)
+    proof=g['hmac'].new(code.read_bytes().strip(),message.encode(),'sha256').hexdigest()
+    request.write_bytes(g['encode'](dict(pem=g['b64'](data),proof=proof)))
+    g['bootstrap_pin'](first,pin)
+    assert pin.read_bytes()==data and not code.exists() and not request.exists()
+    request.write_bytes(b'{}')
+    g['bootstrap_pin'](first,pin)
+    assert pin.read_bytes()==data and not request.exists()
     tampered=g['read'](Path('update.json'))
     tampered['payload']=g['b64'](b'{}')
     Path('bad.json').write_bytes(g['encode'](tampered))
@@ -87,6 +104,16 @@ def test(base):
         package=g['onboarding'](v,base/'signing.pem',template,config)
         data=(base/'pub/TrustForge-Setup.exe').read_bytes()
         assert package['sha256']==g['fp'](data)
+        with patch('http.client.HTTPConnection') as http:
+            response=http.return_value.getresponse.return_value
+            response.status=503
+            assert g['verify_download'](package)=='http503'
+            response.status=200
+            response.getheader.return_value=str(len(data))
+            response.read.return_value=b'bad'
+            assert g['verify_download'](package)=='mismatch'
+            response.read.return_value=data
+            assert g['verify_download'](package)=='ready'
         assert int.from_bytes(data[-4:],'little')==len(data)-6
         meta=json.loads(data[2:-4])
         assert meta['ip']==ip and meta['rootHash']==v['candidate'] and 'invite' not in meta

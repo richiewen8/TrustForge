@@ -1,23 +1,49 @@
-# TrustForge v0.4.2 与 Mailnora v0.0.15 部署与恢复
+# TrustForge v0.4.3 与 Mailnora v0.0.15 部署与恢复
+
+## 从运行中的 v0.4.2 升级
+
+适用于已部署本机 PostgreSQL 17、Keycloak、Step CA、Nginx 和 TrustForge 的一体机。先创建整机快照，确认没有正在签发或轮换的任务。升级短暂重启 API 和 DNS，保留数据库、账号、证书、离线公钥和设备绑定。Mailnora 不用升级。若需整体回滚，恢复升级前的快照并核对信任状态。
+
+```powershell
+scp .\trustforge-0.4.3-linux.tar.gz .\trustforge-0.4.3-linux.tar.gz.sha256 venti@192.168.77.11:~/
+```
+
+```bash
+cd ~ && sha256sum -c trustforge-0.4.3-linux.tar.gz.sha256 &&
+tar -xzf trustforge-0.4.3-linux.tar.gz && cd trustforge-0.4.3-linux &&
+sudo bash deploy/upgrade-onboarding.sh
+dig +short portal.trustforge.internal.
+sudo trustforge-ca status
+```
+
+默认 dhcpcd 管理的双网卡服务器会在 /etc/resolv.conf.head 设置本机 DNS 优先并保留上游。自定义 head 或其他解析器请由网络管理员配置。无需停用外网网卡。用 dig @127.0.0.1 和默认 dig 对照门户记录，并用 getent ahostsv4 验证外网域名。升级前的配置备份目录会打印在终端。
+
+## 首次部署向导
+
+1. 在受信任的管理电脑上打开 HTTPS 门户。若全新电脑尚未信任企业根，先由 IT 独立核对服务器上 `sha256sum /var/www/trustforge-ca/root.cer` 与下载的 root.cer，再按首次接入页的说明手动导入。不要绕过证书警告。
+2. 超级管理员进入「基础设施 → CA 管理中心 → 首次部署向导」。已有绑定直接查看状态，无需重新生成。尚未绑定时，若持有原离线私钥及其口令且确认安全，可使用原始 signing.pem。否则下载离线工具 rotate.py，在安装 python3-cryptography 42 或更高版本的离线机空目录执行 `python3 -I rotate.py offline-init`，记下 Signing PEM SHA256 并离线保管 signing.key 和口令。仅传出 signing.pem。
+3. 在主服务器执行 `sudo cat /etc/trustforge/rotation/setup-code`。点「初始化签名公钥」，选择 signing.pem，填写从离线机独立取得的完整指纹及一次性授权码。授权码在浏览器本地用于生成验证值，绑定后服务器删除授权码。请勿通过聊天、邮件或工单发送口令、私钥或授权码。命令行绑定仍可使用 `sudo trustforge-ca pin ~/signing.pem`，两种方法任选其一。
+4. 等待约一分钟，确认「已绑定」「已生成」「HTTP 200 · SHA-256」。服务器通过本机 Nginx 检查 IP 站点，不能替代从员工网段验证。若未完成，查看 `sudo trustforge-ca status` 和 `sudo journalctl -u trustforge-ca -n 30 --no-pager`，核对模板、门户解析及根证书。向导不允许覆盖历史公钥。
+5. 未就绪时员工首页提示联系 IT，缺失文件的直链返回 HTTP 503。完成后员工访问 http://192.168.77.11/ ，用 `Get-FileHash .\TrustForge-Setup.exe -Algorithm SHA256` 核对通过可信渠道收到的完整摘要。文件不一致时停止安装。通过管理员 HTTPS 页面下载也会核对摘要。
 
 ## CA 阶段续装
 
-适用范围为 v0.4.1 或 v0.4.2 默认域名布局的一体机，已写入安装状态，PostgreSQL 17 迁移已到 ServiceLifecycle，TrustForge 和 DNS 正常运行，尚未生成根 CA。常见情况是旧版编译 Step CA 时无法解析 proxy.golang.org。不要重复全新安装，不需要删除数据库、修改用户目录权限、安装 Go 或使用旧版临时脚本。续装将短暂重启 API 和 DNS。请先拍虚拟机快照。
+适用范围为 v0.4.1 至 v0.4.3 默认域名布局的一体机，已写入安装状态，PostgreSQL 17 迁移已到 ServiceLifecycle，TrustForge 和 DNS 正常运行，尚未生成根 CA。常见情况是旧版编译 Step CA 时无法解析 proxy.golang.org。不要重复全新安装，不需要删除数据库、修改用户目录权限、安装 Go 或使用旧版临时脚本。续装将短暂重启 API 和 DNS。请先拍虚拟机快照。
 
 示例的主域名来自首次命令的 --zone trustforge.internal。全新安装可省略 --zone 在终端输入。续装会读 /var/lib/trustforge/install.json 的 primaryZone，指定不同值会停止。不要用续装更换域名。安装包内置 Linux amd64 Step CA，仍需访问 Debian 软件源及 Keycloak 下载站点。若已安装 Step CLI 则复用。
 
 在 Windows 的安装包目录执行
 
 ```powershell
-scp .\trustforge-0.4.2-linux.tar.gz .\trustforge-0.4.2-linux.tar.gz.sha256 venti@192.168.77.11:~/
+scp .\trustforge-0.4.3-linux.tar.gz .\trustforge-0.4.3-linux.tar.gz.sha256 venti@192.168.77.11:~/
 ```
 
 在主机执行，使用新解压的目录。确认输出的域名、管理员邮箱和 IP 对应当前环境。
 
 ```bash
-cd ~ && sha256sum -c trustforge-0.4.2-linux.tar.gz.sha256 &&
-tar -xzf trustforge-0.4.2-linux.tar.gz &&
-cd trustforge-0.4.2-linux && sha256sum --quiet -c SHA256SUMS &&
+cd ~ && sha256sum -c trustforge-0.4.3-linux.tar.gz.sha256 &&
+tar -xzf trustforge-0.4.3-linux.tar.gz &&
+cd trustforge-0.4.3-linux && sha256sum --quiet -c SHA256SUMS &&
 sudo env TF_INSTALL_IP=192.168.77.11 bash deploy/bare-metal/install.sh --resume-ca --all-in-one --zone trustforge.internal --admin-email admin@trustforge.internal --check-only &&
 sudo env TF_INSTALL_IP=192.168.77.11 bash deploy/bare-metal/install.sh --resume-ca --all-in-one --zone trustforge.internal --admin-email admin@trustforge.internal --yes
 ```
@@ -43,23 +69,23 @@ ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
 ip -br -4 address
 ```
 
-重新登录 venti 验证 sudo。固定内网 IPv4，主机 192.168.77.11，邮件机 192.168.77.15。使用新装系统盘，避免旧机同时占用地址。软件包支持 Debian 13 的 amd64 系列，安装程序通过 /etc/os-release 的 VERSION_ID=13 检测。Debian 版解压目录名为 trustforge-0.4.2-linux，请单独解压。
+重新登录 venti 验证 sudo。固定内网 IPv4，主机 192.168.77.11，邮件机 192.168.77.15。使用新装系统盘，避免旧机同时占用地址。软件包支持 Debian 13 的 amd64 系列，安装程序通过 /etc/os-release 的 VERSION_ID=13 检测。Debian 版解压目录名为 trustforge-0.4.3-linux，请单独解压。
 
 ## 1. Windows PowerShell 传包
 
 在两个安装包和对应 .sha256 所在目录执行。邮件包单独提供。先通过受信渠道核对文件摘要。
 
 ```powershell
-scp .\trustforge-0.4.2-linux.tar.gz .\trustforge-0.4.2-linux.tar.gz.sha256 venti@192.168.77.11:~/
+scp .\trustforge-0.4.3-linux.tar.gz .\trustforge-0.4.3-linux.tar.gz.sha256 venti@192.168.77.11:~/
 scp .\mailnora-v0.0.15-debian-13-amd64-offline.tar .\mailnora-v0.0.15-debian-13-amd64-offline.tar.sha256 venti@192.168.77.15:~/
 ```
 
 ## 2. 主机 192.168.77.11
 
 ```bash
-cd ~ && sha256sum -c trustforge-0.4.2-linux.tar.gz.sha256 &&
-tar -xzf trustforge-0.4.2-linux.tar.gz &&
-cd trustforge-0.4.2-linux && sha256sum --quiet -c SHA256SUMS &&
+cd ~ && sha256sum -c trustforge-0.4.3-linux.tar.gz.sha256 &&
+tar -xzf trustforge-0.4.3-linux.tar.gz &&
+cd trustforge-0.4.3-linux && sha256sum --quiet -c SHA256SUMS &&
 sudo env TF_INSTALL_IP=192.168.77.11 bash deploy/bare-metal/install.sh --all-in-one --zone trustforge.internal --admin-email admin@trustforge.internal --yes &&
 sudo cat /etc/trustforge/secrets/initial-superadmin.txt
 ```
@@ -123,7 +149,7 @@ ssh -N -L 18080:127.0.0.1:8080 venti@192.168.77.15
 主机执行以下命令，输入刚才邮件机的 ED25519 指纹。需允许 venti 从主机 SSH 到邮件机。脚本只传公钥、根证书和助手。
 
 ```bash
-cd ~/trustforge-0.4.2-linux && bash deploy/mailnora/prepare.sh
+cd ~/trustforge-0.4.3-linux && bash deploy/mailnora/prepare.sh
 ```
 
 在服务器管理手动登记 Mailnora，域名 mail.trustforge.internal，地址 192.168.77.15，端口 22，使用上面的指纹。SSH 凭据引用填 `secret://file//var/lib/trustforge/enrollment/mailnora-77.json`，部署路径 `/etc/trustforge/tls/mail/current`，属主和组 root，权限 0600，动作 mailnora-publish，检查 mailnora-check。在部署配置取服务 ID。
