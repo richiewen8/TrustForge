@@ -13,14 +13,14 @@ window.TFWorkspace = (() => {
   const links=['desk','profile'];
   if(has('PlatformAdmin')||has('CertificateOperator')||has('Auditor')){
    links.push('home','cert','ca','renew','server');
-   if(has('PlatformAdmin'))links.push('dns','users','permissions','mailboxes','cloud');
+   if(has('PlatformAdmin'))links.push('dns','users','permissions','mailboxes','mailsecurity','cloud');
    else if(has('Auditor'))links.push('permissions');
    links.push('health','alerts','jobs','audit');
    if(has('PlatformAdmin'))links.push('endpoints','databases','recovery');
   }
   if(!has('PlatformAdmin')){
    if(has('DnsAdmin'))links.push('dns');
-   if(has('MailboxAdmin'))links.push('mailboxes');
+   if(has('MailboxAdmin'))links.push('mailboxes','mailsecurity');
    if(has('CloudAdmin'))links.push('cloud');
   }
   return links;
@@ -37,7 +37,7 @@ window.TFWorkspace = (() => {
  }
  const names={desk:'Workspace',profile:'My account',home:'Operations',cert:'Certificates',ca:'Certificate authority',
   permissions:'Permissions',cloud:'Nextcloud access',
-  renew:'Renewal',server:'Servers',dns:'DNS management',users:'Identity & access',mailboxes:'Enterprise mail',health:'Certificate health',
+  renew:'Renewal',server:'Servers',dns:'DNS management',users:'Identity & access',mailboxes:'Enterprise mail',mailsecurity:'Mail security',health:'Certificate health',
   alerts:'Alerts',jobs:'Jobs',audit:'Audit',endpoints:'Endpoint management',databases:'Database center',recovery:'Disaster recovery'};
  function navTitle(k){return t(k==='home'?'运维概览':pages[k][0],names[k])}
  function labels(){

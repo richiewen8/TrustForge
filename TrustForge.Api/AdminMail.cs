@@ -64,6 +64,14 @@ internal static class AdminMail
         await Send(c,"[TrustForge] 邮件通知测试","这是一封管理员测试邮件。请确认发件人及收件范围。",ct);
     }
 
+    internal static async Task SecurityAlert(string domain,string reason,bool critical,CancellationToken ct)
+    {
+        var c=Read();
+        if(!c.Enabled || (c.CriticalOnly && !critical && reason.Length!=0))return;
+        await Send(c,"[TrustForge] 邮件安全 · "+(reason.Length==0?"恢复":"异常"),
+            $"{domain}\n{reason}\nUTC {DateTime.UtcNow:u}\n请前往邮件安全管理中心核查。",ct);
+    }
+
     internal static async Task<bool> DatabaseAlert(string problem,CancellationToken ct)
     {
         var c=Read();

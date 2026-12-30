@@ -34,6 +34,8 @@ internal static class ConsoleEndpoints
         services.AddHostedService(p=>p.GetRequiredService<SignatureSync>());
         services.AddHostedService(p=>p.GetRequiredService<EnterpriseMail>());
         services.AddSingleton<ConsoleSessions>();
+        services.AddSingleton<MailSecurity>();
+        services.AddHostedService(sp=>sp.GetRequiredService<MailSecurity>());
         services.AddScoped<CertificateHealth>();
         services.AddScoped<LifecycleStore>();
         services.AddScoped<ServiceLifecycleManager>();
@@ -251,6 +253,11 @@ internal static class ConsoleEndpoints
         admin.MapPost("/mail/test", async (CancellationToken ct)=>{
             try { await AdminMail.TestAsync(ct); return Results.NoContent(); }
             catch(InvalidOperationException ex){ return Results.BadRequest(new {error=ex.Message}); }
+        });
+        mailAdmin.MapGet("/mail-security",(MailSecurity monitor,HttpResponse response)=>monitor.View(response));
+        mailAdmin.MapPost("/mail-security/scan",async (MailSecurity monitor,HttpResponse response,CancellationToken ct)=>{
+            await monitor.Scan(ct);
+            return monitor.View(response);
         });
         mailAdmin.MapGet("/mailboxes", (string? search, int? offset, EnterpriseMail mail, HttpResponse response) => {
             response.Headers.CacheControl="no-store";

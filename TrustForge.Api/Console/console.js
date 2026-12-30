@@ -27,6 +27,7 @@ const pages={
  databases:['数据库管理中心',()=>ui('本机 PostgreSQL 17 · 每分钟采集，刷新查看最新状态','Local PostgreSQL 17 · Samples every minute, refresh for latest'),'M4 6a8 3 0 1 0 16 0a8 3 0 1 0-16 0v12a8 3 0 0 0 16 0V6M4 12a8 3 0 0 0 16 0'],
  recovery:['备份与灾难恢复',()=>ui('加密备份、NAS 维护窗口与辅助 DNS','Encrypted backups, NAS maintenance windows and secondary DNS'),'M12 3a9 9 0 1 1-9 9M3 4v8h8M12 8v5l3 2'],
  server:['服务器管理',()=>ui('管理 SSH 部署目标与服务，检查连接和部署配置','Manage SSH targets, connectivity and deployment settings'),'M3 3h18v7H3zM3 14h18v7H3zM7 6h1M7 17h1'],
+ mailsecurity:['邮件安全管理中心',()=>ui('DNS 策略、公钥与服务证书','DNS policies, public keys and service certificates'),'M12 2 3 6v6q0 6 9 10 9-4 9-10V6z M8 12l3 3 5-6'],
  mailboxes:['企业邮箱管理',()=>ui('管理 Mailnora 邮箱、容量和登录权限','Manage Mailnora mailboxes, storage and sign-in'),'M3 5h18v14H3zM3 6l9 7 9-7'],
  permissions:['统一权限中心',()=>ui('双人复核、跨应用授权和密码重置','Dual approval, cross-app permissions and password reset'),'M12 2l9 4v6q0 6-9 10-9-4-9-10V6zM8 12l3 3 5-6'],
  cloud:['云盘登录授权',()=>ui('管理 Nextcloud 专用登录组','Manage Nextcloud sign-in group'),'M5 18a4 4 0 0 1 0-8 7 7 0 0 1 14 0 4 4 0 0 1 0 8z'],
@@ -326,7 +327,7 @@ function nav(){
   $('#subtitle').textContent=pages[page][1]();
   return;
  }
- const links=Object.keys(pages).filter(k=>admin||k==='permissions'&&model.roles.includes('Auditor')||!['cloud','permissions','dns','users','mailboxes','endpoints','databases','recovery'].includes(k));
+ const links=Object.keys(pages).filter(k=>admin||k==='permissions'&&model.roles.includes('Auditor')||!['cloud','permissions','dns','users','mailboxes','mailsecurity','endpoints','databases','recovery'].includes(k));
  pageNavigation(links,{cert:ui('证书服务','Certificate services'),[admin?'dns':'server']:ui('基础设施','Infrastructure')},k=>pages[k][0],model.subject);
  $('#account').textContent=model.name||$('#signin').dataset.user||model.subject;
  $('#role').textContent=model.roles.map(r=>roles[r]).filter(Boolean).join(' · ');
@@ -348,7 +349,7 @@ async function load(){
  }
  const m=await api(workspace&&!member.roles.some(r=>['PlatformAdmin','CertificateOperator','Auditor'].includes(r))?'application-console':'console');if(id!==epoch)return;
  model=m;({services,certificates:certs,jobs}=m.inventory);admin=m.roles.includes('PlatformAdmin');operator=admin||m.roles.includes('CertificateOperator');
- if(!workspace&&!admin&&['users','mailboxes','dns','cloud','endpoints','databases','recovery'].includes(page))page='home';
+ if(!workspace&&!admin&&['users','mailboxes','mailsecurity','dns','cloud','endpoints','databases','recovery'].includes(page))page='home';
  try{sessionStorage.setItem('trustforge.page',page)}catch{}
  $('#app').hidden=false;$('#login').hidden=true;nav();
  $('#actions').innerHTML='';$('#content').innerHTML=ui('<div class="empty">正在加载…</div>','<div class="empty">Loading…</div>');
@@ -356,6 +357,9 @@ async function load(){
   if(page==='alerts'||page==='audit'){
    const result=await api(page==='alerts'?'certificate-alerts?limit=100':'audit/export?limit=100');
    if(id!==epoch)return;activity=result;
+  }
+  if(page==='mailsecurity'||(admin&&page==='alerts')){
+   const result=await api('admin/mail-security');if(id!==epoch)return;mailSecurity=result;
   }
   if(page==='databases'){
    const result=await api('admin/databases');if(id!==epoch)return;dbReport=result;
@@ -638,6 +642,21 @@ function endpointPanel(actions,search){
  row(ui('离线签名公钥','Offline signing key (public)'),lifecycle.state.pin?btn('caDownload',ui('下载公钥','Download public key'),'signing.pem'):ui('请先固定公钥','Pin the public key first'),esc(lifecycle.state.pin||'—'))])+
  ui('<p>员工在工作台首页下载个人安装包。Windows Server 和 Linux 可使用手动策略。诊断请求有效期 15 分钟，终端能访问工作台时才会回报。断网时请在本机执行 diagnose。</p>','<p>Employees can download personal installers from the workspace. Windows Server and Linux support manual policies. Diagnostic requests expire in 15 minutes and require workspace connectivity. Run diagnose locally when offline.</p>');
 }
+let mailSecurity;
+function mailReport(alertsOnly=false){
+ const report=mailSecurity?.report;
+ if(!report)return alertsOnly?'':'<div class="notice">'+ui('等待首次巡检。请确认已在主机接入 Mailnora。','Waiting for the first check. Confirm the Mailnora integration is configured.')+'</div>';
+ const issues=report.checks.filter(c=>['warning','error'].includes(c.status));
+ const rows=alertsOnly?issues:report.checks;
+ if(alertsOnly&&!issues.length)return '';
+ const labels={ok:ui('正常','OK'),manual:ui('手动管理','Manual'),warning:ui('需核对','Review'),error:ui('异常','Error')};
+ const messages={manual:ui('未启用受限更新','Scoped updates disabled'),address:ui('授权地址与邮件主机不符','Source IP differs from mail host'),conflict:ui('已有策略或密钥冲突，未覆盖','Existing policy or key conflict'),dns:ui('检查区域和 DNS 接口','Check zone and DNS API'),missing:ui('缺少公钥','Missing public key'),invalid:ui('公钥无效、截断或重复','Invalid, truncated or duplicate key'),tls:ui('证书或 TLS 校验失败','Certificate or TLS failure'),offline:ui('服务不可达或响应异常','Unavailable or invalid response'),banner:ui('邮件协议响应异常','Unexpected greeting'),config:ui('接入配置异常','Invalid configuration'),client:ui('统一登录客户端需核对','Review SSO client')};
+ const title=ui('邮件安全','Mail security')+' · '+report.domain+' · '+date(report.at);
+ const tools=alertsOnly?btn('go',ui('查看详情','Details'),'mailsecurity'):tag(ui('需处理 ','Issues ')+issues.length,issues.length?'bad':'good');
+ return table(title,ui('检查项目|状态|结果|证书到期时间','Check|Status|Details|Certificate expires'),rows.map(c=>row(esc(c.name),tag(labels[c.status],({ok:'good',warning:'warn',error:'bad'})[c.status]||''),esc(Object.hasOwn(messages,c.detail)?messages[c.detail]:c.detail||'—'),date(c.expires))),tools)+
+ (alertsOnly?'':'<div class="notice">'+ui('每 5 分钟检查本机权威区域和邮件服务，证书到期前 14 天预警。策略检查不代表实际邮件认证通过。','Checks local authoritative DNS and mail services every five minutes. Certificates warn at 14 days. Policy checks do not verify individual messages.')+'</div>'+
+ '<section class="panel"><div class="bar"><h2>'+ui('DKIM 公钥同步与轮换','DKIM publication and rotation')+'</h2></div><div class="empty">'+ui('由 Mailnora 生成和保管私钥。配对后只允许邮件主机更新选择器 TXT。TSIG 正常仅表示本端已授权，仍需在 Mailnora 启用自动 DKIM 和自动 DNS。','Mailnora owns the private keys. Pairing allows selector TXT updates from the mail host only. A healthy TSIG row indicates local authorization. Enable automatic DKIM and DNS in Mailnora too.')+'</div></section>');
+}
 let mailboxes;
 function mailboxText(code){
  const labels={
@@ -793,6 +812,8 @@ function render(){
  const main=$('#content'), actions=$('#actions');
  let html=!model.worker&&['home','cert','renew'].includes(page)?ui('<div class="notice">证书任务处理器未启用，新任务将等待处理。</div>','<div class="notice">Certificate worker disabled. New jobs will remain queued.</div>'):'';
  const search=ui('<input id="filter" type="search" placeholder="搜索名称、域名、地址、负责人或环境" aria-label="筛选列表">','<input id="filter" type="search" placeholder="Search by name, domain, address, owner or environment" aria-label="Filter list">');
+ if(page==='mailsecurity'){actions.innerHTML=btn('scanMailSecurity',ui('立即检查','Check now'),'','primary');html+=mailReport();}
+ if(page==='alerts'&&admin)html+=mailReport(true);
  if(page==='mailboxes')html+=renderMailboxes(actions);
  if(page==='alerts')html+=table(ui('证书告警','Certificate alerts'),ui('发生时间|服务|级别 / 阶段|摘要|投递 / 尝试次数','Occurred|Service|Severity / stage|Summary|Delivery / attempts'),activity.map(x=>row(
   date(x.occurredAt),esc(services.find(s=>s.id===x.serviceId)?.name||x.serviceId),
@@ -1115,6 +1136,7 @@ async function act(a,id){
   const check=await api('admin/mailboxes/diagnose','POST',{});
   return toast(check.ok?ui('邮箱 SSO 与管理 API 连接正常','Mail SSO and management API passed'):mailboxText(check.reason));
  }
+ if(a==='scanMailSecurity'){await api('admin/mail-security/scan','POST',{});return load();}
  if(a==='mailSync'){
   await api('admin/mailboxes/sync','POST');return toast(ui('已请求同步，请稍后刷新','Sync requested. Refresh shortly.'));
  }

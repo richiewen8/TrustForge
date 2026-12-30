@@ -1323,6 +1323,12 @@ stage_support_files() {
             install -m 0755 -o root -g root "$DEPLOY_DIR/$f" "$APP_ROOT/deploy/bare-metal/$f"
         fi
     done
+    if [[ -f $DEPLOY_DIR/../mailnora/dkim.sh ]]; then
+        install -D -m 0755 "$DEPLOY_DIR/../mailnora/dkim.sh" "$APP_ROOT/deploy/mailnora/dkim.sh"
+    fi
+    if [[ -f $DEPLOY_DIR/../../docs/MAIL-SECURITY.md ]]; then
+        install -m 0644 "$DEPLOY_DIR/../../docs/MAIL-SECURITY.md" "$APP_ROOT/docs/"
+    fi
     for f in trustforge.service trustforge.env.example; do
         if [[ -f $DEPLOY_DIR/$f ]]; then
             install -m 0644 -o root -g root "$DEPLOY_DIR/$f" "$APP_ROOT/deploy/bare-metal/$f"

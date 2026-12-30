@@ -5,6 +5,7 @@ namespace TrustForge.Api;
 internal sealed class DnsServerHostedService(IConfiguration configuration, ILogger<DnsServerHostedService> logger) : IHostedService, IAsyncDisposable
 {
     private DnsWebService? _dnsServer;
+    internal DnsServerCore.Dns.DnsServer? Engine => _dnsServer?.DnsServer;
 
     public IResult Overview()
     {

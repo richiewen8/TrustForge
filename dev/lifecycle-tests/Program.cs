@@ -7,6 +7,8 @@ using TrustForge.Core.ManagedServices;
 using TrustForge.Persistence;
 
 if(args.Contains("--signature-fixture")){await new SignatureChecks().Worker();return;}
+MailSecurityChecks.Verify();
+if(args.Contains("--mail-security"))return;
 PermissionChecks.Verify();
 var dbReport = new DatabaseReport(100000, new[]{"trustforge","stepca","keycloak"}
     .Select(name=>new DatabaseRow(name,true,2048,2,100,170012)).ToArray(),

@@ -25,6 +25,7 @@ const ctx=vm.createContext({TextEncoder,
   if(path.startsWith('/api/v1/admin/users?'))return ok({rows:[{id:'c',username:'staff',enabled:true,roles:[]}],teams:[]});
   if(path==='/api/v1/application-console')return ok({roles:grants,inventory:{services:[],certificates:[],jobs:[]}});
   if(path==='/api/v1/console')return ok({roles:grants,inventory:{services:[],certificates:[],jobs:[]}});
+  if(path==='/api/v1/admin/mail-security')return ok({report:{domain:'corp.test',checks:[{name:'DKIM <selector>',status:'error',detail:'invalid'}]}});
   if(path==='/api/v1/admin/ca-lifecycle')return ok({available:true,state:{alerts:[]},devices:[{name:'pc',network:{os:'windows',mode:'native',vpn:'huawei-native'},heartbeat:1}]});
   if(path.startsWith('/api/v1/admin/mailboxes?'))return ok({enabled:true,domain:'corp.test',automatic:true,quotaMiB:5120,rows:[{employee:{id:'123',username:'<staff>',authorized:true},address:'staff@corp.test',linked:true,state:'linked',used:0,limit:1048576}]});
   if(path==='/api/v1/admin/mail')return ok({enabled:false,port:465,host:'mail.test',hasPassword:true,username:'sender',sender:'sender@corp.test',recipients:'admin@corp.test'});
@@ -117,11 +118,14 @@ run(fs.readFileSync('TrustForge.Api/Console/console.js','utf8').replace('\nstart
  assert.doesNotMatch(get('#content').innerHTML,/resetEmployee|permissionEdit/);
  grants=['Auditor'];await run("act('go','alerts')");
  assert.equal(run('page'),'alerts');
- assert.doesNotMatch(get('nav').innerHTML,/data-id="(users|mailboxes|dns|endpoints|databases|recovery)"/);
+ assert.doesNotMatch(get('nav').innerHTML,/data-id="(users|mailboxes|mailsecurity|dns|endpoints|databases|recovery)"/);
  grants=['PlatformAdmin'];await run("act('go','desk')");
  for(const id of ['users','mailboxes','dns','endpoints','databases','recovery'])assert.ok(get('nav').innerHTML.includes('data-id="'+id+'"'));
  await run("act('go','alerts')");
  assert.match(get('#actions').innerHTML,/smtpTest/);
+ assert.match(get('#content').innerHTML,/DKIM &lt;selector&gt;/);
+ await run("act('go','mailsecurity')");
+ assert.match(get('#actions').innerHTML,/scanMailSecurity/);
  await run("act('go','mailboxes')");
  assert.match(get('#content').innerHTML,/mb-freeze/);
  assert.match(get('#content').innerHTML,/delegate-request/);
