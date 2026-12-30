@@ -15,12 +15,15 @@ CREATE DATABASE stepca OWNER stepca;
 SQL
 )
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=TestRoot \
+    -addext 'basicConstraints=critical,CA:TRUE,pathlen:1' -addext 'keyUsage=critical,keyCertSign,cRLSign' \
+    -addext 'subjectKeyIdentifier=hash' \
     -days 2 -keyout root.key -out root.crt
 openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=TestIssuer \
     -keyout issuer.key -out issuer.csr
-printf 'basicConstraints=critical,CA:TRUE,pathlen:0\nkeyUsage=critical,keyCertSign,cRLSign\n' >extensions
+printf 'basicConstraints=critical,CA:TRUE,pathlen:0\nkeyUsage=critical,keyCertSign,cRLSign\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid:always\n' >extensions
 openssl x509 -req -in issuer.csr -CA root.crt -CAkey root.key -CAcreateserial \
     -days 1 -extfile extensions -out issuer.crt
+openssl verify -x509_strict -CAfile root.crt issuer.crt
 cat >ca.json <<EOF
 {
   "root":"$work/root.crt","crt":"$work/issuer.crt","key":"$work/issuer.key",
@@ -39,8 +42,8 @@ ctx=ssl.create_default_context(cafile='root.crt')
 try:
     with urllib.request.urlopen('https://127.0.0.1:9000/acme/acme/directory',context=ctx,timeout=3) as r:
         assert json.load(r)['newOrder']
-except OSError:
-    raise SystemExit(1)
+except OSError as error:
+    raise SystemExit(str(error))
 PY
     then
         echo "PASS bundled Step CA, TLS, ACME directory and PostgreSQL 17"
