@@ -269,6 +269,8 @@ which it resolves relative to the package root."
     # as in the index means a published release is installable even if the index regresses.
     chmod 0755 "$stage/$top/deploy/bare-metal/install.sh"
     chmod 0755 "$stage/$top/deploy/bare-metal/configure-mailnora.sh"
+    install -m 0755 "$REPO_ROOT/deploy/upgrade-045.sh" "$stage/$top/deploy/upgrade-045.sh"
+    bash -n "$stage/$top/deploy/upgrade-045.sh"
     install -m 0755 "$REPO_ROOT/deploy/upgrade-console.sh" "$stage/$top/deploy/upgrade-console.sh"
     install -m 0755 "$REPO_ROOT/deploy/upgrade-identity.sh" "$stage/$top/deploy/upgrade-identity.sh"
     install -m 0755 "$REPO_ROOT/deploy/upgrade-renewal.sh" "$stage/$top/deploy/upgrade-renewal.sh"
@@ -377,7 +379,13 @@ To install on Ubuntu 26.04 with systemd, from a machine with no source checkout:
     cd $top
     sudo bash deploy/bare-metal/install.sh --all-in-one --yes
 
-For an existing all-in-one deployment from 88744731, use the offline upgrade instead:
+For an existing v0.4.4 primary, back up first and use:
+
+    sudo bash deploy/upgrade-045.sh
+
+See docs/OPERATIONS.md for rollback, DNS access and first administrator setup.
+
+For a legacy deployment from 88744731:
 
     sudo bash deploy/upgrade-console.sh
 

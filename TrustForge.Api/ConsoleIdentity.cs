@@ -140,6 +140,20 @@ internal sealed class ConsoleIdentity(IHttpClientFactory clients, IConfiguration
         return (page!.Where(u => !u.TryGetProperty("serviceAccountClientId",out _)).Select(u=>u.GetProperty("id").GetGuid()).ToArray(),page!.Length==50);
     }
 
+    internal async Task<bool> SolePlatformAdmin(Guid actor,CancellationToken ct)
+    {
+        bool found=false;
+        for(int offset=0;;offset+=50){
+            var page=await MailPage(offset,ct);
+            foreach(var id in page.Ids){
+                if(id==actor){found=true;continue;}
+                var person=await PermissionUser(id,ct);
+                if(person==null || person.Roles.Contains("PlatformAdmin"))return false;
+            }
+            if(!page.More)return found;
+        }
+    }
+
     internal async Task<string?> PlatformAdminName(Guid id, CancellationToken ct)
     {
         var person=await PermissionUser(id,ct);

@@ -77,6 +77,10 @@ internal sealed class PermissionCenter(IConfiguration configuration,ILogger<Perm
     }
     internal bool ResetStarted(Guid id)=>Read().Any(e=>e.Target==id && e.Role=="PasswordReset");
 
+    internal static bool FirstAdmin(List<PermissionEvent> events,Guid actor)=>
+        Supers(events) is [var owner] && owner==actor &&
+        !events.Any(e=>e.Role=="PlatformAdmin" && e.Action is "applying" or "verify" or "approved");
+
     internal static bool Allowed(List<PermissionEvent> events,PermissionEvent p,Guid reviewer,long now)
     {
         if(!Choices.Contains(p.Role) || p.Actor==reviewer || (p.Grant && p.Target==reviewer) ||
@@ -130,6 +134,24 @@ internal sealed class PermissionCenter(IConfiguration configuration,ILogger<Perm
             var events=Read();
             var now=Now();
             var open=Pending(events,now);
+            if(command.Action=="first-platform"){
+                if(!FirstAdmin(events,actor) || !user.IsInRole("SuperAdmin") || actor==command.Target ||
+                   command.Role!="PlatformAdmin" || !command.Grant)return Results.Forbid();
+                if(open.Any(e=>e.Target==command.Target || e.Role=="PlatformAdmin"))
+                    return Results.Conflict(new{error="请先在权限中心取消待处理的平台管理员或目标账号申请"});
+                if(!await kc.SolePlatformAdmin(actor,ct))
+                    return Results.Conflict(new{error="已有其他平台管理员或无法确认唯一性，请使用双人审批"});
+                var first=await kc.PermissionUser(command.Target,ct);
+                if(first is not {Enabled:true} || first.Roles.Contains("PlatformAdmin") ||
+                    await kc.PlatformAdminName(actor,ct)!=actorName)return Results.Forbid();
+                var grant=new PermissionEvent(Guid.NewGuid(),first.Id,first.Name,"PlatformAdmin",true,actor,actorName,"initial",now);
+                Record(events,grant);
+                Record(events,grant with{Action="applying"});
+                try{await kc.SetApprovedRole(first.Id,"PlatformAdmin",true,ct);}
+                catch{Record(events,grant with{Action="verify"});throw;}
+                Record(events,grant with{Action="approved"});
+                return Results.NoContent();
+            }
             if(command.Action=="request"){
                 if(!Choices.Contains(command.Role) || open.Any(e=>e.Target==command.Target))return Results.Conflict(new{error="角色无效或已有待审批申请"});
                 var supers=Supers(events);
@@ -211,6 +233,7 @@ internal sealed class PermissionCenter(IConfiguration configuration,ILogger<Perm
             id,roles=Choices.Where(role=>Has(events,id,role)).ToArray(),inherited=Inherited(events,id)!=null
         });
         return Results.Ok(new {me=user.FindFirstValue("sub"),bootstrap=Supers(events).Length==0,
+            firstPlatform=user.IsInRole("SuperAdmin") && Guid.TryParse(user.FindFirstValue("sub"),out var owner) && FirstAdmin(events,owner),
             members,pending=Pending(events,Now()),audit=events.TakeLast(200).Reverse()});
     }
 }

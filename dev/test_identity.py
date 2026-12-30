@@ -46,10 +46,19 @@ def test(api):
         entry=json.loads(snapshot)['Events'][0]
         assert entry['Role']=='SuperAdmin' and entry['Grant'] and entry['Action']=='approved'
         owner=api.call('users/'+entry['Target'])
+        assert 'tf-access-technitium' in {r['name'] for r in api.call('users/'+entry['Target']+'/role-mappings/realm/composite')}
         assert owner['username']=='admin' and owner['email']=='admin@trustforge.internal'
         assert {'UPDATE_PASSWORD','CONFIGURE_TOTP'} <= set(owner['requiredActions'])
         assert handoff.stat().st_mode & 0o777 == 0o600
         assert handoff.read_text().splitlines()[1].encode() not in snapshot
+        mapping='users/'+entry['Target']+'/role-mappings/realm'
+        dns_role=api.call('roles/tf-access-technitium')
+        api.call(mapping,[dns_role],method='DELETE')
+        seed(*params)
+        assert dns_role['id'] not in {r['id'] for r in api.call(mapping+'/composite')}
+        seed(*params,repair_dns=True)
+        seed(*params,repair_dns=True)
+        assert dns_role['id'] in {r['id'] for r in api.call(mapping+'/composite')}
         handoff.unlink()
         seed(*params)
         assert journal.read_bytes()==snapshot and not handoff.exists()

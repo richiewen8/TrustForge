@@ -755,13 +755,14 @@ function permissionPanel(){
  let html=admin&&d.bootstrap?'<div class="notice">'+ui('首次启用需两名平台管理员。申请人将成为超级管理员，另一人复核。','Two platform admins required. The applicant becomes the first super admin after review.')+btn('bootstrapSuper',ui('申请成为超级管理员','Request super admin'),d.me)+'</div>':'';
  if(admin)html+=table(ui('待复核 · 24 小时内有效','Pending · 24 hours'),ui('申请人|目标|操作|截止时间|复核','Applicant|Target|Change|Expires|Review'),d.pending.map(e=>row(esc(e.operator),esc(e.username),permissionLabel(e),date((e.at+86400)*1000),
   (e.actor!==d.me&&(!e.grant||e.target!==d.me)?btn('approvePermission',ui('批准','Approve'),e.request):'')+btn('rejectPermission',e.actor===d.me?ui('取消','Cancel'):ui('拒绝','Reject'),e.request,'link danger'))));
+ if(admin&&d.firstPlatform)html+='<div class="notice">'+ui('首次授权时，唯一超级管理员可直接指定另一名已启用用户为首位平台管理员。已有申请请先取消。系统会检查现有管理员并记录审计。','The sole super admin can appoint the first additional platform admin once. Cancel pending requests first. Membership is checked and the grant audited.')+'</div>';
  if(admin&&!d.bootstrap)html+='<p>'+ui('超级管理员仅限一名。可为多名用户授予平台管理员权限。','One super admin is allowed. Multiple platform admins can be appointed.')+'</p>';
  if(admin)html+=table(ui('账号与直接授权','Accounts and direct grants'),ui('账号|权限|操作','Account|Permissions|Actions'),users.rows.map(u=>{
   const active=permissionRoles(u);
   return row(esc(u.username),active.map(k=>tag(roles[k])).join(' ')||roles.Employee,
-    btn('permissionEdit',ui('调整权限','Change access'),u.id)+(admin&&u.enabled&&!active.length&&u.id!==d.me?btn('resetEmployee',ui('初始化密码','Reset password'),u.id,'link danger'):''));
+    btn('permissionEdit',ui('调整权限','Change access'),u.id)+(d.firstPlatform&&u.enabled&&u.id!==d.me&&!active.includes('PlatformAdmin')?btn('firstPlatform',ui('指定首位平台管理员','Appoint first platform admin'),u.id):'')+(admin&&u.enabled&&!active.length&&u.id!==d.me?btn('resetEmployee',ui('初始化密码','Reset password'),u.id,'link danger'):''));
  }),lookup)+pager();
- const labels={requested:'已申请',applying:'执行中',verify:'需核对',approved:'已批准',cancelled:'已取消',rejected:'已拒绝',reset:'已重置',denied:'未执行'};
+ const labels={initial:'首位管理员初始化',requested:'已申请',applying:'执行中',verify:'需核对',approved:'已批准',cancelled:'已取消',rejected:'已拒绝',reset:'已重置',denied:'未执行'};
  return html+table(ui('权限审计 · 最近 200 条','Permission history · latest 200'),ui('时间|操作人|账号|变更|结果|申请编号','Time|Actor|Target|Change|Result|Request'),d.audit.map(e=>row(date(e.at*1000),esc(e.operator),esc(e.username),permissionLabel(e),esc(ui(labels[e.action]||e.action,e.action)),esc(e.request))));
 }
 async function permissionAction(a,id){
@@ -779,6 +780,7 @@ async function permissionAction(a,id){
  });
  const zero='00000000-0000-0000-0000-000000000000';
  const submit=async body=>{await api('admin/permissions','POST',{request:zero,target:id,role:'',grant:false,...body})};
+ if(a==='firstPlatform')return modal(ui('指定首位平台管理员','Appoint first platform admin'),esc(u.username)+' · '+esc(u.id)+'<p>'+ui('授予此账号平台管理及跨应用继承权限。本次无需复核，后续授权恢复双人审批。','Grant platform administration and inherited access without review once. Further grants require review.')+'</p>',ui('确认授权','Confirm grant'),()=>submit({action:'first-platform',role:'PlatformAdmin',grant:true}));
  if(a==='bootstrapSuper')return modal(roles.SuperAdmin,ui('申请本人接管统一授权管理，需另一名平台管理员确认。','Request unified permissions management for yourself. Requires a second platform administrator.'),ui('申请','Request'),()=>submit({action:'request',role:'SuperAdmin',grant:true}));
  if(a==='permissionEdit'){
   const active=permissionRoles(u);
@@ -864,6 +866,13 @@ function render(){
  if(page==='server'){
   actions.innerHTML=(admin?btn('go',ui('扫描关联','Scan dependencies'),'server')+(resourceScan?btn('batchArchive',ui('批量归档','Archive in bulk'))+btn('primaryMove',ui('平台 IP 迁移','Migrate platform IP')):'')+btn('dnsSetup',ui('配置内网 DNS','Configure internal DNS'))+btn('httpsCheck',ui('双向验证','Two-way checks'))+btn('enroll',ui('＋ 一键接入','+ Connect server'),'','primary'):'')+
     (operator?btn('create',ui('手动登记','Register manually')):'');
+  if(admin)html+='<section class="panel"><div class="bar"><h2>'+ui('新服务器接入向导','New server setup')+'</h2></div><div class="notice">'+
+  ui('① 目标机需安装 openssh-server、sudo、python3、openssl、iproute2 和 ca-certificates。启用独立 Nginx 或 Apache 站点，server_name 或 ServerName 要与申请域名一致。允许主服务器访问 SSH 和 443 端口。','1. Install openssh-server, sudo, python3, openssl, iproute2 and ca-certificates. Enable a dedicated Nginx or Apache site matching the domain. Allow SSH and HTTPS from this server.')+
+  '<br>'+ui('② 在目标机控制台运行以下命令，复制 SHA256 指纹。请使用本机 DNS 解析内网域名。','2. Run on the target console and copy the SHA256 fingerprint. Configure internal DNS.')+
+  '<pre>ssh-keygen -E sha256 -lf /etc/ssh/ssh_host_ed25519_key.pub</pre>'+
+  ui('③ 支持密码登录时选「一键接入」。仅密钥登录时选「生成接入文件」，在目标机安装后检查连接，再到证书管理申请签发。','3. Use Connect server with SSH passwords. For key-only SSH, generate a setup file, install it on the target, test the connection and request issuance in Certificates.')+
+  '<br>'+ui('Mailnora 等自带 HTTPS 的应用请使用专用流程或手动登记，先确认服务的证书路径、读取权限、重载和验证方式。','For applications with built-in HTTPS such as Mailnora, use their dedicated setup or manual registration. Check certificate paths, permissions, reload and health checks first.')+
+  '</div>'+btn('offlineEnroll',ui('生成接入文件','Generate setup file'),'','primary')+'</section>';
   if(admin&&resourceScan){
    const faults=currentServices().filter(s=>['missing','mismatch','complex','shared','manual'].includes(resource(s.id)?.status));
    if(faults.length)html+=table(ui('关联异常与待核对项','Issues and items to review'),ui('服务 / 域名|登记地址|当前解析|检查结果|处理','Service / domain|Registered address|Current DNS|Result|Resolution'),faults.map(s=>{
@@ -971,6 +980,30 @@ function verifyForm(id){
   return ui('正向 ','Forward ')+r.forward+ui(' · 反向 ',' · Reverse ')+r.reverse;
  });
  wirePeer();
+}
+function offlineEnroll(){
+ if(location.protocol!=='https:'||!model.worker||!model.caFingerprint||!model.dnsServers?.length||!model.zones?.length)
+  return toast(ui('请先检查 HTTPS、证书任务处理器、根 CA 和授权 DNS 区域','Check HTTPS, certificate worker, root CA and DNS zones'));
+ const html='<p>'+ui('确认后将登记服务、核对或创建 A 记录，并下载包含部署公钥和根 CA 的专用文件。不会自动签发。重复下载请填相同参数。','Registers the service, checks or creates the A record and downloads the public deployment key and root CA in one file. Issuance is separate. Use identical values to retry.')+'</p><div class="grid">'+
+ field('name',ui('服务名称','Service name'))+field('domain',ui('站点完整域名','Site domain'),'','text','required placeholder="app.'+esc(model.zones[0])+'"')+
+ field('host',ui('内网 IPv4','Internal IPv4'))+field('port',ui('SSH 端口','SSH port'),22,'number','required min="1" max="65535"')+
+ select('offlineWeb',ui('运行中的站点','Active site'),{nginx:'Nginx',apache2:'Apache2'},'nginx')+
+ select('dns',ui('内网 DNS','Internal DNS'),Object.fromEntries(model.dnsServers.map(x=>[x,x])),model.dnsServers[0])+
+ field('remote',ui('目标机登录名（仅用于生成命令）','SSH user for instructions only'),'','text','required pattern="[a-z_][a-z0-9_]{0,31}"')+
+ field('fingerprint',ui('ED25519 主机指纹','ED25519 host fingerprint'),'','text','required placeholder="SHA256:…"')+
+ '</div><p>'+ui('请与主服务器核对根 CA 指纹，安装会将此 CA 加入目标机系统信任库。','Confirm the root CA fingerprint with the primary server. The installer adds it to system trust.')+'</p><code class="wrap">'+esc(model.caFingerprint)+'</code>';
+ return modal(ui('密钥登录服务器接入','Key-only server setup'),html,ui('登记并下载','Register and download'),async d=>{
+  const {remote,...input}=d;
+  const r=await api('admin/enroll','POST',{...input,port:+input.port,username:'',password:'',trustCa:true,caFingerprint:model.caFingerprint,fingerprint:input.fingerprint.trim()});
+  const file='trustforge-'+r.serviceId+'.py';
+  saveFile(new Blob([r.script],{type:'application/octet-stream'}),file);
+  return ()=>{
+   const target=remote+'@'+d.host;
+   const lines=['scp -P '+Number(d.port)+' '+file+' '+target+':~/','ssh -p '+Number(d.port)+' '+target];
+   $('#fields').innerHTML='<p>'+ui('在下载目录运行，连接时核对 SSH 指纹。','Run from Downloads. Verify the SSH fingerprint.')+'</p><pre class="wrap">'+esc(lines.join('\n'))+'</pre><p>'+ui('登录目标机后校验文件并安装。','Verify and install on the target.')+'</p><pre class="wrap">'+esc("echo '"+r.sha256+"  "+file+"' | sha256sum -c - && sudo python3 -I "+file)+'</pre><p>'+ui('出现 ok 后，关闭本窗口，点击服务对应的「检查连接」，通过后进入「证书管理」申请签发。','After ok, close this dialog, test the connection and request issuance in Certificates.')+'</p>';
+   $('dialog').onclose=()=>{$('dialog').onclose=null;load().catch(e=>toast(e.message))};
+  };
+ });
 }
 function enrollForm(dnsOnly){
  if(location.protocol!=='https:'&&!['localhost','127.0.0.1'].includes(location.hostname))
@@ -1099,7 +1132,7 @@ function dnsValue(record){
  return record.type==='MX'?'<strong>'+esc(record.preference)+'</strong> '+esc(record.value):esc(record.value);
 }
 async function act(a,id){
- if(['permissionEdit','approvePermission','rejectPermission','bootstrapSuper','resetEmployee','cloudAccess'].includes(a))return permissionAction(a,id);
+ if(['firstPlatform','permissionEdit','approvePermission','rejectPermission','bootstrapSuper','resetEmployee','cloudAccess'].includes(a))return permissionAction(a,id);
  if(a==='grant'){query=users.rows.find(x=>x.id===id).username;offset=0;return act('go','permissions')}
  if(a==='signature'||a==='stopSignature'){
   const r=mailboxes.rows.find(x=>x.employee.id===id),path='admin/mailboxes/'+id+'/signature';
@@ -1367,6 +1400,7 @@ async function act(a,id){
  }
  if(a==='toggleRetired'){showRetiredCertificates=!showRetiredCertificates;return render()}
  if(a==='go'){page=id;if($('aside').classList.contains('open'))$('#menu').click();window.scrollTo(0,0);return load()}
+ if(a==='offlineEnroll')return offlineEnroll();
  if(a==='create')return serviceForm();
  if(a==='httpsCheck')return verifyForm(id);
  if(a==='enroll'||a==='dnsSetup')return enrollForm(a==='dnsSetup');

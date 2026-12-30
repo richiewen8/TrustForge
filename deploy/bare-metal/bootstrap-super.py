@@ -16,7 +16,7 @@ NAME = 'admin'
 identity = runpy.run_path(str(Path(__file__).with_name('setup-identity.py')))
 
 
-def initialize(api, realm, zone, journal, handoff, check=False):
+def initialize(api, realm, zone, journal, handoff, check=False, repair_dns=False):
     if journal.is_symlink() or journal.parent.is_symlink():
         raise SystemExit('Unsafe permission path')
     data = json.loads(journal.read_text()) if journal.exists() else dict(Realm=realm, Events=[])
@@ -38,9 +38,28 @@ def initialize(api, realm, zone, journal, handoff, check=False):
                 or not any(r['name']=='PlatformAdmin' for r in roles)):
             raise SystemExit('Check the existing super admin in Keycloak')
         return user['username']
+    def dns_login():
+        role=api.call('roles/tf-access-technitium')
+        if role.get('composite') or role['name']!='tf-access-technitium':
+            raise SystemExit('Check DNS login role')
+        return role
     if owners:
-        print('Retained sole super admin:', verify(next(iter(owners))))
+        uid=next(iter(owners))
+        print('Retained sole super admin:', verify(uid))
+        if repair_dns and not check:
+            role=dns_login()
+            mapping='users/'+uid+'/role-mappings/realm'
+            def granted():
+                return any(r['id']==role['id'] for r in api.call(mapping+'/composite'))
+            if not granted():
+                api.call(mapping,[role])
+                if not granted():
+                    raise SystemExit('DNS login grant could not be verified')
+                subprocess.run(['logger','-t','trustforge','Local DNS login grant to sole super admin '+uid],check=True)
+            print('Verified DNS login role. Sign out and sign in again.')
         return
+    if repair_dns:
+        raise SystemExit('No existing super admin. Refusing repair.')
     email=NAME+'@'+zone
     if (api.call('users?username='+NAME+'&exact=true') or api.call('users?email='+email+'&exact=true')
             or handoff.exists()):
@@ -56,7 +75,7 @@ def initialize(api, realm, zone, journal, handoff, check=False):
     path='users/'+uid
     created=False
     try:
-        api.call(path+'/role-mappings/realm',[role])
+        api.call(path+'/role-mappings/realm',[role,dns_login()])
         event=dict(Request=str(uuid.uuid4()),Target=uid,Username=NAME,Role='SuperAdmin',Grant=True,
                    Actor=str(uuid.UUID(int=0)),Operator='local-installer',Action='approved',At=int(time.time()))
         data['Events'].append(event)
@@ -88,8 +107,8 @@ def initialize(api, realm, zone, journal, handoff, check=False):
 
 
 def main():
-    if os.geteuid() or sys.argv[1:] not in ([],['--check']):
-        raise SystemExit('Run as root: bootstrap-super.py [--check]')
+    if os.geteuid() or sys.argv[1:] not in ([],['--check'],['--repair-dns']):
+        raise SystemExit('Run as root: bootstrap-super.py [--check|--repair-dns]')
     root=identity['ROOT']
     env=identity['read_env'](root/'trustforge.env')
     realm=env['Authentication__Authority'].rstrip('/')
@@ -101,6 +120,9 @@ def main():
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         api=identity['Keycloak'](8280,identity['read_env'](root/'secrets/oidc-credentials.env'))
         args=(api,realm,zone,directory/'permissions.history',root/'secrets/initial-superadmin.txt')
+        if '--repair-dns' in sys.argv:
+            initialize(*args,repair_dns=True)
+            return
         initialize(*args,check=True)
         if '--check' in sys.argv:
             return

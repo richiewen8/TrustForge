@@ -10,6 +10,8 @@ internal static class PermissionChecks
         bool Can(PermissionEvent e,Guid who,long time=101)=>PermissionCenter.Allowed(events,e,who,time);
         Check(!Can(first,a)&&Can(first,b)&&!Can(first,b,86500));
         events.Add(first with{Action="approved",Actor=b});
+        Check(PermissionCenter.FirstAdmin(events,a)&&!PermissionCenter.FirstAdmin(events,b));
+        Check(!PermissionCenter.FirstAdmin([..events,first with{Role="PlatformAdmin",Action="verify"}],a));
         Check(!Can(first,c)&&PermissionCenter.Inherited(events,b)==null);
         var second=first with{Request=Guid.NewGuid(),Target=b,Actor=b};
         events.Add(second);
@@ -18,6 +20,7 @@ internal static class PermissionChecks
         events.Add(platform);
         Check(Can(platform,a));
         events.Add(platform with{Action="approved",Actor=a});
+        Check(!PermissionCenter.FirstAdmin(events,a));
         var revoke=platform with{Request=Guid.NewGuid(),Actor=a,Grant=false};
         events.Add(revoke);
         Check(!Can(revoke,a)&&Can(revoke,b)&&Can(revoke,c));

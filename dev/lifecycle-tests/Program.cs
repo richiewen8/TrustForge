@@ -10,6 +10,7 @@ if(args.Contains("--signature-fixture")){await new SignatureChecks().Worker();re
 MailSecurityChecks.Verify();
 if(args.Contains("--mail-security"))return;
 PermissionChecks.Verify();
+if(args.Contains("--permission-checks"))return;
 var dbReport = new DatabaseReport(100000, new[]{"trustforge","stepca","keycloak"}
     .Select(name=>new DatabaseRow(name,true,2048,2,100,170012)).ToArray(),
     [new VerifiedBackup("verified",99000,512)],false,2000000000);

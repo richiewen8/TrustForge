@@ -24,6 +24,7 @@ internal sealed class EnrollmentRequest
     public required string Domain { get; init; }
     public required string Dns { get; init; }
     public string? Name { get; init; }
+    public string? OfflineWeb { get; init; }
     public bool DnsOnly { get; init; }
     public bool TrustCa { get; init; }
     public string? CaFingerprint { get; init; }
@@ -116,13 +117,17 @@ internal sealed class ServerEnrollment(ConsoleStore inventory, IManagedServiceSt
         var domain = req.Domain?.Trim().TrimEnd('.').ToLowerInvariant() ?? "";
         var zone = options.Value.AllowedZones.Where(z => !string.IsNullOrWhiteSpace(z)
             && domain.EndsWith("." + z, StringComparison.OrdinalIgnoreCase)).MaxBy(z => z.Length);
+        var offline=req.OfflineWeb!=null;
+        if(offline && (req.DnsOnly || req.OfflineWeb is not ("nginx" or "apache2") ||
+            req.Password!="" || req.Username!="" || !string.IsNullOrEmpty(req.SudoPassword)))
+            return Results.BadRequest(new {error="离线接入仅适用于 Nginx 或 Apache，无需提供登录凭据"});
         var local = LocalAddresses();
         var password = string.IsNullOrEmpty(req.SudoPassword) ? req.Password : req.SudoPassword;
         if (!OperatingSystem.IsLinux() || !PrivateIp(req.Host) || local.Contains(req.Host) || !local.Contains(req.Dns)
-            || req.Port is < 1 or > 65535 || !Regex.IsMatch(req.Username ?? "", @"\A[a-z_][a-z0-9_-]{0,31}\z")
+            || req.Port is < 1 or > 65535 || !offline && !Regex.IsMatch(req.Username ?? "", @"\A[a-z_][a-z0-9_-]{0,31}\z")
             || !Regex.IsMatch(req.Fingerprint ?? "", @"\ASHA256:[A-Za-z0-9+/]{43}\z")
-            || string.IsNullOrEmpty(req.Password) || req.Password.Length > 512 || string.IsNullOrEmpty(password)
-            || password.Length > 512 || password.IndexOfAny(['\r','\n','\0']) >= 0 || password.StartsWith("TFDATA:", StringComparison.Ordinal))
+            || !offline && (string.IsNullOrEmpty(req.Password) || req.Password.Length > 512 || string.IsNullOrEmpty(password)
+            || password.Length > 512 || password.IndexOfAny(['\r','\n','\0']) >= 0 || password.StartsWith("TFDATA:", StringComparison.Ordinal)))
             return Results.BadRequest(new { error = "检查内网目标 IP、主机 DNS、SSH 用户、密码和 SHA256 指纹" });
         if (zone is null || domain.Length > 253 || domain.Split('.').Any(label =>
             !Regex.IsMatch(label, @"\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\z")))
@@ -139,18 +144,21 @@ internal sealed class ServerEnrollment(ConsoleStore inventory, IManagedServiceSt
             string? caFingerprint = rootCa == null ? null : EnrollmentChecks.Fingerprint(rootCa);
             if (rootCa != null && (!req.TrustCa || caFingerprint != req.CaFingerprint))
                 throw new EnrollmentFailure("请重新核对 SHA-256 指纹并确认安装主机根证书");
-            if (!req.DnsOnly && (!EnrollmentChecks.ValidPath(req.Path) || !EnrollmentChecks.ValidPath(req.PeerPath)
+            if (!req.DnsOnly && !offline && (!EnrollmentChecks.ValidPath(req.Path) || !EnrollmentChecks.ValidPath(req.PeerPath)
                 || !await checks.ValidPeerAsync(req.PeerId, req.Host, ct)))
                 throw new EnrollmentFailure("请选择另一台已登记的单域名内网服务器和有效的健康检查路径");
             stage = "SSH 身份验证";
             log.LogInformation("Enrollment {Actor} {Host} {Domain} DNS only: {DnsOnly}", actor, req.Host, domain, req.DnsOnly);
-            using var client = new SshClient(req.Host, req.Port, req.Username!, req.Password);
+            string program = Resource("enroll-server.py");
+            string web;
+            using var client = offline ? null : new SshClient(req.Host, req.Port, req.Username!, req.Password);
+            if(client is null)web=req.OfflineWeb!;
+            else {
             client.ConnectionInfo.Timeout = TimeSpan.FromSeconds(10);
             foreach (var algorithm in client.ConnectionInfo.HostKeyAlgorithms.Keys.Where(k => k != "ssh-ed25519").ToArray())
                 client.ConnectionInfo.HostKeyAlgorithms.Remove(algorithm);
             client.HostKeyReceived += (_, e) => e.CanTrust = "SHA256:" + e.FingerPrintSHA256 == req.Fingerprint;
             await client.ConnectAsync(ct);
-            string program = Resource("enroll-server.py");
             if (req.DnsOnly)
             {
                 stage = "读取内网 A 记录";
@@ -161,8 +169,9 @@ internal sealed class ServerEnrollment(ConsoleStore inventory, IManagedServiceSt
                 return Results.Ok(new { domain, expected });
             }
             stage = "识别 Web 服务";
-            var web = await RemoteAsync(client, password, new { mode = "probe", program, domain }, ct);
+            web = await RemoteAsync(client, password, new { mode = "probe", program, domain }, ct);
             if (web is not ("apache2" or "nginx")) throw new EnrollmentFailure("无法识别 Web 服务");
+            }
             stage = "核对服务登记";
             var matches = await inventory.FindDomainAsync(domain, ct);
             if (matches.Length > 1) throw new EnrollmentFailure("存在多个同域名服务，请先核对登记");
@@ -189,11 +198,19 @@ internal sealed class ServerEnrollment(ConsoleStore inventory, IManagedServiceSt
             stage = "安装助手并同步配置";
             var config = new { service.CertificatePath,service.ChainPath,service.PrivateKeyPath,service.FileOwner,service.FileGroup,
                 service.FileMode,service.RemoteHelperId,service.ReloadActionId,service.HealthCheckId };
-            await RemoteAsync(client, password, new {
+            var payload=new {
                 mode="install", program, rootCa, caFingerprint, dns=req.Dns, zone, zones=options.Value.AllowedZones, domain, expected=req.Host,
                 web, publicKey, id=id.ToString("N"), config=JsonSerializer.SerializeToElement(config, JsonSerializerOptions.Web),
                 installer=Resource("install-target-helper.sh"),helper=Resource("trustforge-certctl")
-            }, ct);
+            };
+            if (offline)
+            {
+                var encoded=Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(new {payload, fingerprint=req.Fingerprint}));
+                var script="#!/usr/bin/python3 -I\nimport base64,json\nsetup=json.loads(base64.b64decode('"+encoded+"'))\npayload=setup['payload']\npayload['offlineFingerprint']=setup['fingerprint']\n"
+                    +Encoding.UTF8.GetString(Convert.FromBase64String(program));
+                return Results.Ok(new {serviceId=id,script,sha256=Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(script)))});
+            }
+            await RemoteAsync(client!, password, payload, ct);
             stage = "验证部署身份";
             await deployer.ConnectAndValidateAsync(service, ct);
             stage = "提交签发任务";

@@ -71,6 +71,16 @@ def configure_dns(server, zone, check, expected, zones=None):
     if not (private(server) and private(expected) and valid_domain(zone)
             and valid_domain(check) and check.endswith("." + zone)):
         raise Problem("请检查主机 DNS、区域和验证记录")
+    if not active("systemd-resolved") or not STUB.is_file() or RESOLV.resolve() not in (STUB, STUB.with_name("resolv.conf")):
+        # Keep an already configured Debian resolver intact.
+        import socket
+        try:
+            if set(socket.gethostbyname_ex(check+".")[2]) == {expected} and server in [
+                    line.split()[1] for line in RESOLV.read_text().splitlines()
+                    if len(line.split())>=2 and line.split()[0]=="nameserver"]:
+                return
+        except OSError:
+            pass
     if not active("systemd-resolved") or not STUB.is_file():
         raise Problem("需要启用 systemd-resolved 及其本地存根，未修改 DNS")
     if RESOLV.resolve() not in (STUB, STUB.with_name("resolv.conf")):
@@ -334,6 +344,20 @@ def enroll(data):
         test_web(web)
         plan(sites(web), web, data["domain"], "/etc/trustforge/tls/probe/current")
         return web
+    if "offlineFingerprint" in data:
+        missing = [cmd for cmd in ("ssh-keygen","ip","openssl","sudo","visudo","sshd","update-ca-certificates","bash")
+                   if not shutil.which(cmd)]
+        if missing:
+            raise Problem("目标机缺少命令 " + ", ".join(missing))
+        host = run("ssh-keygen", "-E", "sha256", "-lf", "/etc/ssh/ssh_host_ed25519_key.pub").split()[1]
+        if host != data["offlineFingerprint"]:
+            raise Problem("SSH 主机指纹不匹配，已停止")
+        ips = {a["local"] for nic in json.loads(run("ip","-j","-4","addr","show"))
+               for a in nic.get("addr_info", [])}
+        if data["expected"] not in ips:
+            raise Problem("本机没有登记的 IPv4 地址")
+        if enroll(dict(data,mode="probe")) != data["web"]:
+            raise Problem("站点类型与登记不符")
     configure_dns(data["dns"], data["zone"], data["domain"], data["expected"], data.get("zones"))
     if data.get("rootCa"):
         install_ca(data)

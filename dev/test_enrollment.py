@@ -26,6 +26,26 @@ BASE = "/etc/trustforge/tls/sample/current"
 
 
 class Enrollment(unittest.TestCase):
+    def test_setup_checks_before_changes(self):
+        data=dict(mode="install", offlineFingerprint="SHA256:test", expected="10.1.2.3",
+                  web="nginx", domain=DOMAIN, dns="10.1.2.1", zone="trustforge.internal",rootCa="test")
+        with (patch.object(Path,"exists",return_value=False), patch.object(e,"active",return_value=False),
+              patch.object(e.shutil,"which",return_value="/bin/tool"), patch.object(e,"run") as run,
+              patch.object(e,"detect",return_value="nginx"), patch.object(e,"test_web"),
+              patch.object(e,"sites"), patch.object(e,"plan"), patch.object(e,"configure_dns") as dns,
+              patch.object(e,"install_ca") as ca, patch.object(e,"install") as install):
+            key="256 SHA256:test root"
+            ips=json.dumps([{"addr_info":[{"local":data["expected"]}]}])
+            run.side_effect=["256 SHA256:other root",key,"[]",key,ips,key,ips]
+            for change in ({},{},{"web":"apache2"}):
+                with self.assertRaises(e.Problem):
+                    e.enroll(dict(data,**change))
+                for action in (dns,ca,install):
+                    action.assert_not_called()
+            self.assertEqual(e.enroll(data),"ok")
+            for action in (dns,ca,install):
+                action.assert_called_once()
+
     def test_ca_and_https(self):
         class Handler(http.server.BaseHTTPRequestHandler):
             def log_message(self,*args): pass
